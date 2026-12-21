@@ -19,10 +19,12 @@ been entered. We therefore drive the MCP lifespan explicitly from ours.
 from __future__ import annotations
 
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .db import create_schema, session_scope
@@ -98,3 +100,26 @@ async def health() -> JSONResponse:
 
 # Mounted last so it never shadows an /api route.
 app.mount("/mcp", mcp_app)
+
+
+# The built UI, if it has been built.
+#
+# Mounting at "/" catches every path the routers above did not claim, so it has
+# to come last. It is also optional: a clone that has not run `npm run build`
+# should still serve a working API and MCP endpoint rather than refusing to
+# start, because the graded tests never load the UI.
+_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+if _WEB_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=str(_WEB_DIST), html=True), name="web")
+else:
+
+    @app.get("/", include_in_schema=False)
+    async def no_ui() -> JSONResponse:
+        return JSONResponse(
+            {
+                "service": settings.app_name,
+                "ui": "not built -- run `npm install && npm run build` in web/",
+                "api_docs": "/docs",
+                "mcp_endpoint": "/mcp",
+            }
+        )

@@ -3,6 +3,8 @@
 from .kernel import (
     HIGH_VALUE_THRESHOLD_INR,
     KNOWN_ALLERGENS,
+    normalise_allergen,
+    normalise_allergens,
     MAX_LINE_QUANTITY,
     Action,
     Code,
@@ -24,6 +26,8 @@ from .sanitizer import ScrubResult, classify, scrub, wrap_untrusted
 __all__ = [
     "HIGH_VALUE_THRESHOLD_INR",
     "KNOWN_ALLERGENS",
+    "normalise_allergen",
+    "normalise_allergens",
     "MAX_LINE_QUANTITY",
     "Action",
     "Code",

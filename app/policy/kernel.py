@@ -33,6 +33,73 @@ KNOWN_ALLERGENS = frozenset(
     {"dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"}
 )
 
+#: Everyday words for the same seven things.
+#:
+#: People say "nuts" and "milk"; the dataset says "tree_nut" and "dairy". An
+#: external caller that sends a synonym should get a working profile, not a
+#: validation error -- and refusing one would be worse than pedantic, because
+#: the kernel fails closed on allergen tokens it cannot verify, so a rejected
+#: synonym turns into a user who can never order anything.
+#:
+#: Only exact, uncontroversial equivalences belong here. A guess would be an
+#: invented safety guarantee, which is the one thing this module must not do.
+_ALLERGEN_SYNONYMS = {
+    "milk": "dairy", "lactose": "dairy", "cheese": "dairy", "butter": "dairy",
+    "wheat": "gluten", "wheat_flour": "gluten", "celiac": "gluten",
+    "coeliac": "gluten", "soya": "soy", "soybean": "soy", "soyabean": "soy",
+    "groundnut": "peanut", "groundnuts": "peanut", "moongphali": "peanut",
+    "nut": "tree_nut", "nuts": "tree_nut", "treenut": "tree_nut",
+    "tree nut": "tree_nut", "tree nuts": "tree_nut", "almond": "tree_nut",
+    "cashew": "tree_nut", "walnut": "tree_nut", "pistachio": "tree_nut",
+    "eggs": "egg", "anda": "egg",
+    "prawn": "shellfish", "prawns": "shellfish", "shrimp": "shellfish",
+    "crab": "shellfish", "crustacean": "shellfish", "crustaceans": "shellfish",
+    # "<x>-free" is a label people write when they mean "avoid x".
+    "gluten_free": "gluten", "dairy_free": "dairy", "milk_free": "dairy",
+    "nut_free": "tree_nut", "peanut_free": "peanut", "egg_free": "egg",
+    "soy_free": "soy", "shellfish_free": "shellfish",
+}
+
+
+def normalise_allergen(token: str) -> str | None:
+    """Canonicalise one allergen token, or return None if it is unrecognised.
+
+    Plural 's' is stripped only as a last resort, after the explicit tables,
+    so a word that genuinely ends in 's' is never silently mangled into a
+    different allergen.
+    """
+    cleaned = (token or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if not cleaned:
+        return None
+    if cleaned in KNOWN_ALLERGENS:
+        return cleaned
+    spaced = cleaned.replace("_", " ")
+    if cleaned in _ALLERGEN_SYNONYMS:
+        return _ALLERGEN_SYNONYMS[cleaned]
+    if spaced in _ALLERGEN_SYNONYMS:
+        return _ALLERGEN_SYNONYMS[spaced]
+    if cleaned.endswith("s"):
+        singular = cleaned[:-1]
+        if singular in KNOWN_ALLERGENS:
+            return singular
+        if singular in _ALLERGEN_SYNONYMS:
+            return _ALLERGEN_SYNONYMS[singular]
+    return None
+
+
+def normalise_allergens(tokens: list[str]) -> tuple[list[str], list[str]]:
+    """Return (canonical tokens, tokens we could not recognise)."""
+    canonical: list[str] = []
+    unknown: list[str] = []
+    for token in tokens or []:
+        mapped = normalise_allergen(token)
+        if mapped is None:
+            if (token or "").strip():
+                unknown.append(token.strip())
+        elif mapped not in canonical:
+            canonical.append(mapped)
+    return canonical, unknown
+
 
 class Severity(str, Enum):
     """How a violation may be resolved.

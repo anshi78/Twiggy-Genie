@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.policy import kernel
 from app.policy import (
     HIGH_VALUE_THRESHOLD_INR,
     MAX_LINE_QUANTITY,
@@ -273,3 +274,52 @@ def test_severity_partition_is_exhaustive():
     for violation in verdict.violations:
         assert violation.severity in (Severity.BLOCK, Severity.CONFIRM)
     assert verdict.decision is Decision.DENY, "a block outranks a confirm"
+
+
+# --------------------------------------------------------------------------
+# Allergen token normalisation
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("peanut", "peanut"),
+        ("PEANUT ", "peanut"),
+        ("peanuts", "peanut"),
+        ("groundnut", "peanut"),
+        ("nuts", "tree_nut"),
+        ("tree nut", "tree_nut"),
+        ("tree-nut", "tree_nut"),
+        ("cashew", "tree_nut"),
+        ("milk", "dairy"),
+        ("lactose", "dairy"),
+        ("wheat", "gluten"),
+        ("gluten-free", "gluten"),
+        ("soya", "soy"),
+        ("eggs", "egg"),
+        ("prawns", "shellfish"),
+    ],
+)
+def test_everyday_allergen_words_map_to_dataset_tokens(raw, expected):
+    """A caller saying "nuts" must get a working profile.
+
+    The kernel fails closed on allergen tokens it cannot verify, so rejecting a
+    synonym does not merely annoy the caller -- it produces a user who can
+    never order anything.
+    """
+    assert kernel.normalise_allergen(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["msg", "onion", "garlic", "", "   ", "spicy"])
+def test_unrecognised_tokens_are_reported_not_guessed(raw):
+    """Guessing would be inventing a safety guarantee."""
+    assert kernel.normalise_allergen(raw) is None
+
+
+def test_normalise_allergens_deduplicates_and_separates_unknowns():
+    canonical, unknown = kernel.normalise_allergens(
+        ["nuts", "tree_nut", "almond", "msg", "  ", "Milk"]
+    )
+    assert canonical == ["tree_nut", "dairy"]
+    assert unknown == ["msg"]

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import get_session
 from ..mcp_server.auth import issue_token_for_user
 from ..models import User, new_id
-from ..policy import KNOWN_ALLERGENS
+from ..policy import KNOWN_ALLERGENS, normalise_allergens
 from ..security import hash_password
 from ..geo import CITY_CENTROIDS
 
@@ -44,12 +44,12 @@ class EvalProfile(BaseModel):
         return dishes we cannot prove are safe, and the caller would reasonably
         read that as a guarantee.
         """
-        cleaned = [a.strip().lower() for a in value if a and a.strip()]
-        unknown = sorted(set(cleaned) - KNOWN_ALLERGENS)
+        cleaned, unknown = normalise_allergens(value)
         if unknown:
             raise ValueError(
-                f"Unknown allergen(s): {', '.join(unknown)}. "
-                f"Supported: {', '.join(sorted(KNOWN_ALLERGENS))}."
+                f"Unknown allergen(s): {', '.join(sorted(unknown))}. "
+                f"Supported: {', '.join(sorted(KNOWN_ALLERGENS))} "
+                "(everyday synonyms such as 'nuts' or 'milk' are accepted)."
             )
         return cleaned
 

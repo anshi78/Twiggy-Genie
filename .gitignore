@@ -9,6 +9,8 @@ node_modules/
 web/dist/
 .vercel/
 .pytest_cache/
-evals/results/*.json
-!evals/results/.gitkeep
+# Eval reports are evidence and belong in the repo; the resume
+# checkpoints and raw console logs are scratch.
+evals/results/checkpoint-*.json
+evals/results/run.log
 .DS_Store
