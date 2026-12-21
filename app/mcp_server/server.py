@@ -147,7 +147,11 @@ def _violations(verdict) -> list[Violation]:
 
 
 def _restaurant_summary(
-    restaurant: Restaurant, *, best_eta: int = 0, safe_count: int = 0
+    restaurant: Restaurant,
+    *,
+    best_eta: int = 0,
+    safe_count: int = 0,
+    sample_dishes: list | None = None,
 ) -> RestaurantSummary:
     return RestaurantSummary(
         restaurant_id=restaurant.id,
@@ -162,6 +166,7 @@ def _restaurant_summary(
         # `description`, never `description_raw`. The sanitised column is the
         # only one that reaches a model.
         description=restaurant.description or "",
+        sample_dishes=sample_dishes or [],
     )
 
 
@@ -257,16 +262,20 @@ def _order_summary(order: Order) -> OrderSummary:
     name="search_restaurants",
     description=(
         "Find restaurants that can serve this user, filtered by their diet and "
-        "allergens automatically. Returns only places with at least one dish they "
-        "can actually eat. Use max_eta_minutes when the user mentions a deadline "
-        "like 'in 30 minutes'."
+        "allergens automatically. Accepts the constraints people actually say: a "
+        "price ceiling, a spice level, a delivery deadline. Each result carries "
+        "sample_dishes that already match, so you can add one straight to the cart "
+        "without calling get_menu first."
     ),
     structured_output=True,
 )
 async def search_restaurants(
-    query: Annotated[str | None, Field(description="Free text: a cuisine, dish or restaurant name.")] = None,
-    cuisine: Annotated[str | None, Field(description="One of: Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian, Street Food.")] = None,
+    query: Annotated[str | None, Field(description="Free text: a cuisine, dish or restaurant name. Ignored if it matches no name.")] = None,
+    cuisine: Annotated[str | None, Field(description="Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian or Street Food.")] = None,
     city: Annotated[str | None, Field(description="Defaults to the user's own city.")] = None,
+    max_price: Annotated[int | None, Field(ge=1, description="Per-dish price ceiling in rupees.")] = None,
+    min_spice_level: Annotated[int | None, Field(ge=0, le=5, description="Use 3 for 'spicy', 4 for 'very spicy'.")] = None,
+    max_spice_level: Annotated[int | None, Field(ge=0, le=5, description="Use 2 for 'mild' or 'not too spicy'.")] = None,
     min_rating: Annotated[float | None, Field(ge=0, le=5)] = None,
     max_eta_minutes: Annotated[int | None, Field(ge=1, le=180, description="Longest acceptable delivery time.")] = None,
     open_only: Annotated[bool, Field(description="Closed restaurants cannot take orders.")] = True,
@@ -277,23 +286,27 @@ async def search_restaurants(
         user = await _load_user(session)
         profile = cart_service.profile_of(user)
 
-        rows = await catalog_service.search_restaurants(
+        hits = await catalog_service.search_restaurants(
             session,
             profile=profile,
             query=query,
             cuisine=cuisine,
             city=city,
+            max_price=max_price,
+            min_spice_level=min_spice_level,
+            max_spice_level=max_spice_level,
             min_rating=min_rating,
             max_eta_minutes=max_eta_minutes,
             open_only=open_only,
             limit=limit,
         )
 
-        note = ""
-        if not rows:
+        note = next((h.note for h in hits if h.note), "")
+        if not hits:
             note = (
-                "Nothing matched. Try relaxing one constraint -- a wider ETA, a "
-                "different cuisine, or no rating floor -- and say which you relaxed."
+                "Nothing matched every constraint. Relax exactly one -- a wider ETA, "
+                "a higher price, or a lower spice level -- tell the user which you "
+                "relaxed, and search again."
             )
 
         await _log(session, tool="search_restaurants", user_id=user.id, started=started)
@@ -301,10 +314,18 @@ async def search_restaurants(
         return SearchRestaurantsResult(
             query_echo=query or cuisine or "all",
             city=city or profile.city,
-            count=len(rows),
+            count=len(hits),
             restaurants=[
-                _restaurant_summary(r, best_eta=eta, safe_count=safe)
-                for r, eta, safe in rows
+                _restaurant_summary(
+                    hit.restaurant,
+                    best_eta=hit.best_eta_minutes,
+                    safe_count=hit.safe_dish_count,
+                    sample_dishes=[
+                        _dish_summary(d.dish, d.restaurant, eta=d.eta_minutes, profile=profile)
+                        for d in hit.sample_dishes
+                    ],
+                )
+                for hit in hits
             ],
             note=note,
         )

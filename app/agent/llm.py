@@ -35,6 +35,8 @@ PRICE_TABLE: dict[str, tuple[float, float]] = {
     "llama-3.3-70b-versatile": (0.59, 0.79),
     "llama-3.1-8b-instant": (0.05, 0.08),
     "openai/gpt-oss-120b": (0.15, 0.75),
+    "openai/gpt-oss-20b": (0.10, 0.50),
+    "qwen/qwen3.8-27b": (0.29, 0.59),
     "moonshotai/kimi-k2-instruct": (1.00, 3.00),
     "gemini-2.5-flash": (0.30, 2.50),
     "gemini-2.5-flash-lite": (0.10, 0.40),
@@ -137,7 +139,7 @@ class LLMClient:
         *,
         tools: list[dict] | None = None,
         temperature: float | None = None,
-        max_retries: int = 3,
+        max_retries: int = 5,
     ) -> Completion:
         if self.provider == "echo":
             return Completion(
@@ -186,11 +188,20 @@ class LLMClient:
                     last_error = LLMError(
                         f"HTTP {response.status_code}: {response.text[:200]}"
                     )
+                    # Free tiers rate-limit on tokens per minute, so the wait
+                    # can legitimately be tens of seconds. Honour Retry-After
+                    # when the provider sends it rather than guessing: guessing
+                    # low just burns another attempt against the same limit.
                     retry_after = response.headers.get("retry-after")
-                    delay = float(retry_after) if retry_after else 1.5 * (2**attempt)
+                    try:
+                        delay = float(retry_after) if retry_after else 0.0
+                    except ValueError:
+                        delay = 0.0
+                    if delay <= 0:
+                        delay = 2.0 * (2**attempt)
                     import asyncio
 
-                    await asyncio.sleep(min(delay, 20))
+                    await asyncio.sleep(min(delay, 45))
                     continue
 
                 if response.status_code >= 400:
@@ -201,7 +212,11 @@ class LLMClient:
 
                 return self._parse(response.json(), started)
 
-        raise LLMError(f"{self.provider} unreachable after {max_retries} attempts: {last_error}")
+        raise LLMError(
+            f"{self.provider} unreachable after {max_retries} attempts: {last_error}. "
+            "If this is a rate limit, slow the harness down (--pace) or switch to a "
+            "smaller model with GROQ_MODEL."
+        )
 
     def _parse(self, data: dict, started: float) -> Completion:
         raw_usage = data.get("usage") or {}

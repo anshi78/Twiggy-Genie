@@ -65,6 +65,17 @@ class DishHit:
         return bool(self.restaurant.is_open)
 
 
+@dataclass(frozen=True, slots=True)
+class RestaurantHit:
+    """A restaurant plus the dishes that actually matched the search."""
+
+    restaurant: Restaurant
+    best_eta_minutes: int
+    safe_dish_count: int
+    sample_dishes: tuple[DishHit, ...] | list[DishHit] = ()
+    note: str = ""
+
+
 def _diet_clause(diet: str):
     """SQL mirror of `policy.kernel.diet_conflict`.
 
@@ -195,68 +206,100 @@ async def search_restaurants(
     city: str | None = None,
     min_rating: float | None = None,
     max_eta_minutes: int | None = None,
+    max_price: int | None = None,
+    min_spice_level: int | None = None,
+    max_spice_level: int | None = None,
     open_only: bool = True,
     limit: int = MAX_RESULTS,
-) -> list[tuple[Restaurant, int, int]]:
-    """Restaurants with `(restaurant, best_eta, safe_dish_count)`.
+    sample_size: int = 3,
+) -> list[RestaurantHit]:
+    """Restaurants that can satisfy this user, with matching dishes attached.
 
-    `safe_dish_count` is the number of dishes on that menu this specific user
-    can actually eat. A restaurant with zero is dropped: suggesting a steakhouse
-    to a Jain user is worse than returning fewer results.
+    Implemented on top of `search_dishes` and grouped, rather than as a second
+    query. People do not ask for restaurants; they ask for food ("something
+    spicy under 300 that arrives in 30 minutes") and the restaurant is an
+    implementation detail. Searching dishes and grouping upwards means every
+    constraint the user can say is expressible, and a restaurant can only
+    appear if it has a dish that actually satisfies all of them.
+
+    It also returns the matching dishes inline. Without that, an agent must
+    call get_menu again just to find something orderable, which doubles the
+    tool calls on the most common request in the product.
+
+    Free-text `query` degrades rather than failing: a term that matches no
+    name (users say "spicy", no dish is named that) retries without it and
+    reports what it did in `note`, instead of claiming nothing is available.
     """
     city = city or profile.city
-    destination = resolve_destination(city)
 
-    stmt: Select = select(Restaurant)
-    if city:
-        stmt = stmt.where(Restaurant.city == city)
-    if open_only:
-        stmt = stmt.where(Restaurant.is_open.is_(True))
-    if cuisine:
-        stmt = stmt.where(func.lower(Restaurant.cuisine) == cuisine.lower())
-    if min_rating is not None:
-        stmt = stmt.where(Restaurant.rating >= min_rating)
-    if query:
-        pattern = f"%{query.strip().lower()}%"
-        stmt = stmt.where(
-            or_(
-                func.lower(Restaurant.name).like(pattern),
-                func.lower(Restaurant.cuisine).like(pattern),
-            )
-        )
-
-    restaurants = list((await session.execute(stmt)).scalars().all())
-    if not restaurants:
-        return []
-
-    ids = [r.id for r in restaurants]
-    dish_rows = list(
-        (await session.execute(select(Dish).where(Dish.restaurant_id.in_(ids))))
-        .scalars()
-        .all()
+    common = dict(
+        profile=profile,
+        cuisine=cuisine,
+        city=city,
+        max_price=max_price,
+        min_rating=min_rating,
+        max_eta_minutes=max_eta_minutes,
+        min_spice_level=min_spice_level,
+        max_spice_level=max_spice_level,
+        open_only=open_only,
+        limit=limit * 8,
     )
 
-    by_restaurant: dict[str, list[Dish]] = {}
-    for dish in dish_rows:
-        by_restaurant.setdefault(dish.restaurant_id, []).append(dish)
+    hits = await search_dishes(session, query=query, **common)
 
-    out: list[tuple[Restaurant, int, int]] = []
-    for restaurant in restaurants:
-        menu = by_restaurant.get(restaurant.id, [])
-        safe = [d for d in menu if is_safe_for(dish_to_facts(d), profile)]
-        if not safe:
-            continue
-        best_eta = min(
-            delivery_eta_minutes(
-                d.prep_minutes, Point(restaurant.lat, restaurant.lng), destination
-            )
-            for d in safe
+    relaxed_note = ""
+    if not hits and query:
+        # Distinguish "we do not serve this" from "we serve it but you cannot
+        # eat it". Telling a shellfish-allergic user that prawn curry does not
+        # exist is false, and it hides the reason they should actually know.
+        unsafe_matches = await search_dishes(
+            session, query=query, include_unsafe=True, **common
         )
-        if max_eta_minutes is not None and best_eta > max_eta_minutes:
-            continue
-        out.append((restaurant, best_eta, len(safe)))
 
-    out.sort(key=lambda row: (-row[0].rating, row[1]))
+        hits = await search_dishes(session, query=None, **common)
+
+        if unsafe_matches:
+            blocked = unsafe_matches[0].dish
+            clash = sorted(set(blocked.allergens or []) & set(profile.allergens))
+            if clash:
+                why = f"they contain {', '.join(clash)}, which this user reacts to"
+            else:
+                why = f"they do not fit a {profile.diet} diet"
+            relaxed_note = (
+                f"{len(unsafe_matches)} dish(es) matching {query!r} exist here, but "
+                f"{why}, so they cannot be ordered. Tell the user this plainly in one "
+                "sentence before suggesting anything else, then offer the "
+                "alternatives below."
+            )
+        elif hits:
+            relaxed_note = (
+                f"Nothing is named {query!r}, so that word was ignored; everything "
+                "else you asked for still applies. Say so when you answer."
+            )
+
+    grouped: dict[str, list[DishHit]] = {}
+    for hit in hits:
+        grouped.setdefault(hit.restaurant.id, []).append(hit)
+
+    out: list[RestaurantHit] = []
+    for dish_hits in grouped.values():
+        dish_hits.sort(key=lambda h: (-float(h.dish.rating or 0), h.dish.price))
+        restaurant = dish_hits[0].restaurant
+        out.append(
+            RestaurantHit(
+                restaurant=restaurant,
+                best_eta_minutes=min(h.eta_minutes for h in dish_hits),
+                safe_dish_count=len(dish_hits),
+                sample_dishes=dish_hits[:sample_size],
+                note=relaxed_note,
+            )
+        )
+
+    if max_eta_minutes is not None:
+        out.sort(key=lambda r: (r.best_eta_minutes, -float(r.restaurant.rating or 0)))
+    else:
+        out.sort(key=lambda r: (-float(r.restaurant.rating or 0), r.best_eta_minutes))
+
     return out[:limit]
 
 

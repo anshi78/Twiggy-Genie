@@ -9,6 +9,15 @@ Run:  python scripts/rest_smoke.py [base_url]
 
 from __future__ import annotations
 
+import sys
+
+# The Windows console defaults to cp1252, which cannot encode the rupee sign
+# or anything else the model may emit. Without this, a successful agent run
+# dies in print() with a UnicodeEncodeError that looks like an agent bug.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 import json
 import sys
 import time

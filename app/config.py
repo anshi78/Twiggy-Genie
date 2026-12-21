@@ -60,7 +60,10 @@ class Settings(BaseSettings):
     # ----------------------------------------------------------------- llm
     llm_provider: Literal["groq", "gemini", "echo"] = "groq"
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    # Groq retired the Llama 3.x chat models from the free/developer plans
+    # in 2026; gpt-oss-120b is the strongest tool-calling model still served
+    # there. Verify with scripts/check_models.py before changing.
+    groq_model: str = "openai/gpt-oss-120b"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     llm_temperature: float = 0.2

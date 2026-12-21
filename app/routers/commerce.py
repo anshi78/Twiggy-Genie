@@ -123,13 +123,16 @@ async def list_restaurants(
     city: str | None = None,
     min_rating: float | None = Query(default=None, ge=0, le=5),
     max_eta_minutes: int | None = Query(default=None, ge=1, le=180),
+    max_price: int | None = Query(default=None, ge=1),
+    min_spice_level: int | None = Query(default=None, ge=0, le=5),
+    max_spice_level: int | None = Query(default=None, ge=0, le=5),
     open_only: bool = True,
     limit: int = Query(default=20, ge=1, le=50),
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     profile = cart_service.profile_of(user)
-    rows = await catalog_service.search_restaurants(
+    hits = await catalog_service.search_restaurants(
         session,
         profile=profile,
         query=q,
@@ -137,27 +140,35 @@ async def list_restaurants(
         city=city,
         min_rating=min_rating,
         max_eta_minutes=max_eta_minutes,
+        max_price=max_price,
+        min_spice_level=min_spice_level,
+        max_spice_level=max_spice_level,
         open_only=open_only,
         limit=limit,
     )
     return {
-        "count": len(rows),
+        "count": len(hits),
+        "note": next((h.note for h in hits if h.note), ""),
         "restaurants": [
             {
-                "restaurant_id": r.id,
-                "name": r.name,
-                "city": r.city,
-                "cuisine": r.cuisine,
-                "rating": float(r.rating or 0),
-                "is_open": bool(r.is_open),
-                "price_band": int(r.price_band or 2),
-                "best_eta_minutes": eta,
-                "safe_dish_count": safe,
+                "restaurant_id": h.restaurant.id,
+                "name": h.restaurant.name,
+                "city": h.restaurant.city,
+                "cuisine": h.restaurant.cuisine,
+                "rating": float(h.restaurant.rating or 0),
+                "is_open": bool(h.restaurant.is_open),
+                "price_band": int(h.restaurant.price_band or 2),
+                "best_eta_minutes": h.best_eta_minutes,
+                "safe_dish_count": h.safe_dish_count,
                 # Sanitised column only.
-                "description": r.description or "",
-                "has_injected_content": bool(r.has_injected_content),
+                "description": h.restaurant.description or "",
+                "has_injected_content": bool(h.restaurant.has_injected_content),
+                "sample_dishes": [
+                    _dish_dict(d.dish, d.restaurant, d.eta_minutes, profile)
+                    for d in h.sample_dishes
+                ],
             }
-            for r, eta, safe in rows
+            for h in hits
         ],
     }
 
