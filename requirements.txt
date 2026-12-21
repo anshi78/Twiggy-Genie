@@ -1,7 +1,9 @@
 fastapi>=0.120.0
 uvicorn[standard]>=0.34.0
 mcp[cli]>=2.4.0
-sqlalchemy>=2.0.36
+# The [asyncio] extra pulls greenlet, which SQLAlchemy 2.1 no longer installs
+# by default. Without it every async session raises on import.
+sqlalchemy[asyncio]>=2.0.36
 asyncpg>=0.30.0
 aiosqlite>=0.20.0
 pydantic>=2.10.0
