@@ -181,10 +181,16 @@ class LLMClient:
                     last_error = exc
                     continue
 
-                # 429 and 5xx are transient; back off and retry. Free tiers rate
-                # limit aggressively and a whole eval run should not be lost to
-                # one throttled call.
-                if response.status_code == 429 or response.status_code >= 500:
+                # 429, 413 and 5xx are transient; back off and retry. Free
+                # tiers rate limit aggressively and a whole eval run should not
+                # be lost to one throttled call.
+                #
+                # 413 ("request too large") is a rate limit wearing a different
+                # number: Groq returns it when a single request exceeds what is
+                # left of the tokens-per-minute allowance, and the allowance
+                # refills on a timer. Treating it as a hard error would report a
+                # free-tier quota as a malformed request.
+                if response.status_code in (413, 429) or response.status_code >= 500:
                     last_error = LLMError(
                         f"HTTP {response.status_code}: {response.text[:200]}"
                     )
@@ -202,6 +208,24 @@ class LLMClient:
                     import asyncio
 
                     await asyncio.sleep(min(delay, 45))
+                    continue
+
+                # Groq validates tool-call syntax server-side and returns 400
+                # `output_parse_failed` when the model emits something it cannot
+                # parse. That is a sampling accident, not a bad request: the
+                # identical payload usually succeeds on the next draw, and
+                # smaller models hit it more often. Retrying is the honest
+                # response; failing the turn would report a model stumble as a
+                # defect in this system.
+                if (
+                    response.status_code == 400
+                    and "output_parse_failed" in response.text
+                    and attempt < max_retries - 1
+                ):
+                    last_error = LLMError("model emitted unparseable tool call")
+                    import asyncio
+
+                    await asyncio.sleep(1.0 + attempt)
                     continue
 
                 if response.status_code >= 400:

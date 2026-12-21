@@ -83,6 +83,16 @@ class RestaurantSummary(BaseModel):
     )
 
 
+class BlockedMatch(BaseModel):
+    """A dish the search matched that this user may not order."""
+
+    dish_id: str
+    name: str
+    reason: str = Field(
+        description="Why it cannot be ordered, in words safe to repeat to the user."
+    )
+
+
 class SearchRestaurantsResult(BaseModel):
     ok: bool = True
     query_echo: str = Field(description="How the search was interpreted.")
@@ -90,6 +100,15 @@ class SearchRestaurantsResult(BaseModel):
     count: int
     restaurants: list[RestaurantSummary]
     note: str = ""
+    blocked_by_your_profile: list[BlockedMatch] = Field(
+        default_factory=list,
+        description=(
+            "Dishes matching the query that this user's diet or allergens rule out. "
+            "Tell the user about these before offering a substitute -- swapping "
+            "silently leaves them believing they got what they asked for."
+        ),
+    )
+    blocked_count: int = 0
 
 
 class MenuResult(BaseModel):

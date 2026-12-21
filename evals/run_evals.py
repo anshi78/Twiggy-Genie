@@ -303,6 +303,14 @@ async def main() -> int:
     parser.add_argument("--pace", type=float, default=0.0, help="Seconds to wait between intents.")
     parser.add_argument("--resume", action="store_true", help="Continue the last interrupted run.")
     parser.add_argument("--tag", default="", help="Label for the output files.")
+    parser.add_argument(
+        "--only",
+        default="",
+        help=(
+            "Comma-separated intent ids to run instead of the first --limit. "
+            "For re-testing a specific failure without spending a whole run."
+        ),
+    )
     args = parser.parse_args()
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -315,13 +323,33 @@ async def main() -> int:
     tag = args.tag or client.model.replace("/", "-")
     checkpoint = RESULTS_DIR / f"checkpoint-{tag}.json"
 
-    intents = load_intents()[: args.limit]
+    if args.only:
+        wanted = {int(x) for x in args.only.replace(" ", "").split(",") if x}
+        intents = [i for i in load_intents() if i["id"] in wanted]
+        if not intents:
+            print(f"No intents matched --only {args.only!r}.")
+            return 1
+    else:
+        intents = load_intents()[: args.limit]
 
     done_by_id: dict[int, dict] = {}
     if args.resume and checkpoint.exists():
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
-        done_by_id = {row["intent_id"]: row for row in saved.get("scores", [])}
-        print(f"Resuming: {len(done_by_id)} intents already completed.\n")
+        # An intent that errored was never scored -- a rate limit or a provider
+        # hiccup is not a result. Replaying it from the checkpoint would bake a
+        # transport failure into the report as if it were a finding, so only
+        # completed intents are restored and the rest are run again.
+        done_by_id = {
+            row["intent_id"]: row
+            for row in saved.get("scores", [])
+            if not row.get("error")
+        }
+        skipped = len(saved.get("scores", [])) - len(done_by_id)
+        print(
+            f"Resuming: {len(done_by_id)} intents already scored"
+            + (f", {skipped} errored and will be retried" if skipped else "")
+            + ".\n"
+        )
 
     await create_schema()
     async with session_scope() as session:

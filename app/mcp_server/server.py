@@ -36,6 +36,7 @@ from ..services.orders import OrderStatus, derive_status
 from .auth import TWIGGY_SCOPE, TwiggyTokenVerifier, current_user_id
 from .schemas import (
     AddToCartResult,
+    BlockedMatch,
     CancelOrderResult,
     CartLine,
     CartResult,
@@ -301,13 +302,14 @@ async def search_restaurants(
             limit=limit,
         )
 
-        note = next((h.note for h in hits if h.note), "")
+        results, hits = hits, hits.hits
+        note = results.note
         if not hits:
             note = (
                 "Nothing matched every constraint. Relax exactly one -- a wider ETA, "
                 "a higher price, or a lower spice level -- tell the user which you "
                 "relaxed, and search again."
-            )
+            ) + (f" {results.note}" if results.note else "")
 
         await _log(session, tool="search_restaurants", user_id=user.id, started=started)
 
@@ -328,6 +330,11 @@ async def search_restaurants(
                 for hit in hits
             ],
             note=note,
+            blocked_by_your_profile=[
+                BlockedMatch(dish_id=b.dish_id, name=b.name, reason=b.reason)
+                for b in results.blocked[:5]
+            ],
+            blocked_count=len(results.blocked),
         )
 
 

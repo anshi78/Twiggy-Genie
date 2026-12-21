@@ -38,6 +38,35 @@ from .seed import seed_catalogue
 mcp_app = build_mcp_app()
 
 
+class MCPPathShim:
+    """Make ``/mcp`` and ``/mcp/`` the same endpoint.
+
+    Starlette's ``Mount("/mcp", ...)`` only matches ``/mcp/<something>``; a
+    request to exactly ``/mcp`` falls through to the router's trailing-slash
+    redirect. That worked only by accident, and stopped working the moment the
+    built UI was mounted at ``/``, which claims the unmatched path first and
+    answers POST with 405.
+
+    Relying on a redirect was the real mistake. The brief publishes ``/mcp`` as
+    the endpoint, and a client that does not follow a 307 on a POST -- or that
+    drops the Authorization header across the hop, as some do -- would see the
+    server as simply broken. Rewriting the path here makes the published URL
+    work directly.
+
+    Implemented as raw ASGI rather than BaseHTTPMiddleware because the MCP
+    transport streams; BaseHTTPMiddleware buffers the response body and would
+    break it.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/mcp":
+            scope = dict(scope, path="/mcp/", raw_path=b"/mcp/")
+        await self.app(scope, receive, send)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     problems = settings.validate_for_production()
@@ -69,6 +98,8 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
+
+app.add_middleware(MCPPathShim)
 
 app.add_middleware(
     CORSMiddleware,

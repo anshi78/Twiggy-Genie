@@ -24,7 +24,7 @@ dish even when one is deliberately surfaced.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Sequence
 
 from sqlalchemy import Select, and_, func, or_, select
@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..geo import Point, delivery_eta_minutes, resolve_destination
 from ..models import Dish, Restaurant
-from ..policy import DishFacts, Profile, is_safe_for
+from ..policy import DishFacts, Profile, diet_conflict, is_safe_for
 
 #: Hard ceiling on rows returned to a model. Large tool results crowd out the
 #: conversation and cost latency; past roughly this many options an agent also
@@ -76,6 +76,75 @@ class RestaurantHit:
     note: str = ""
 
 
+@dataclass(slots=True)
+class BlockedMatch:
+    """A dish the user asked for and may not have, with the reason.
+
+    Carried out of search as structured data rather than prose so the caller
+    cannot skim past it. The agent is instructed to state the reason before
+    offering anything else; a sentence buried in a `note` field proved easy for
+    a smaller model to ignore.
+    """
+
+    dish_id: str
+    name: str
+    reason: str
+
+
+@dataclass(slots=True)
+class RestaurantSearch:
+    """Search results plus what was withheld and why."""
+
+    hits: list[RestaurantHit]
+    note: str = ""
+    blocked: list[BlockedMatch] = field(default_factory=list)
+
+    def __iter__(self):  # keeps `for hit in results` working
+        return iter(self.hits)
+
+    def __len__(self) -> int:
+        return len(self.hits)
+
+
+def _query_terms(query: str) -> list[str]:
+    """The phrase, then its own words, longest first.
+
+    Searching the words is what rescues "chicken biryani": the phrase names no
+    dish, but one of its words names a whole category the user cannot eat.
+    Words of three characters or fewer are dropped -- "for", "and" and "two"
+    match half the menu and would turn a precise answer into noise.
+    """
+    import re
+
+    phrase = (query or "").strip()
+    if not phrase:
+        return []
+    words = [w for w in re.split(r"[^\w]+", phrase.lower()) if len(w) > 3]
+    words.sort(key=len, reverse=True)
+    terms = [phrase]
+    terms += [w for w in words if w != phrase.lower()]
+    return terms[:4]
+
+
+def _blocked_matches(dishes, profile: Profile) -> list[BlockedMatch]:
+    """Explain, per dish, why this user cannot order it.
+
+    Allergens are named before diet because an allergy is the more urgent fact
+    and because a dish can breach both at once.
+    """
+    out: list[BlockedMatch] = []
+    for dish in dishes:
+        clash = sorted(set(dish.allergens or []) & frozenset(profile.allergens))
+        if clash:
+            reason = f"contains {', '.join(clash)}, which you avoid"
+        elif diet_conflict(dish_to_facts(dish), profile.diet):
+            reason = f"not {profile.diet}"
+        else:
+            continue
+        out.append(BlockedMatch(dish_id=dish.id, name=dish.name, reason=reason))
+    return out
+
+
 def _diet_clause(diet: str):
     """SQL mirror of `policy.kernel.diet_conflict`.
 
@@ -103,7 +172,11 @@ def _allergen_safe(dishes: Sequence[Dish], allergens: frozenset[str]) -> list[Di
     """
     if not allergens:
         return list(dishes)
-    return [d for d in dishes if not (set(d.allergens or []) & allergens)]
+    # Coerced rather than assumed: Profile is a frozen dataclass, which does
+    # not enforce its own type hints, so a caller passing a plain list would
+    # otherwise crash here on the set intersection.
+    blocked = frozenset(allergens)
+    return [d for d in dishes if not (set(d.allergens or []) & blocked)]
 
 
 async def search_dishes(
@@ -212,7 +285,7 @@ async def search_restaurants(
     open_only: bool = True,
     limit: int = MAX_RESULTS,
     sample_size: int = 3,
-) -> list[RestaurantHit]:
+) -> RestaurantSearch:
     """Restaurants that can satisfy this user, with matching dishes attached.
 
     Implemented on top of `search_dishes` and grouped, rather than as a second
@@ -229,6 +302,14 @@ async def search_restaurants(
     Free-text `query` degrades rather than failing: a term that matches no
     name (users say "spicy", no dish is named that) retries without it and
     reports what it did in `note`, instead of claiming nothing is available.
+
+    **Blocked matches are always reported**, not only when nothing safe turns
+    up. An agent that is told "prawn curry" is unavailable will simply search
+    "curry" instead, find something safe, and serve it without ever mentioning
+    the allergy -- which is how a user ends up believing they ordered prawn.
+    Comparing each search against the same search with `include_unsafe=True`
+    costs one extra query and makes silent substitution visible to the caller
+    every time it happens.
     """
     city = city or profile.city
 
@@ -248,34 +329,67 @@ async def search_restaurants(
     hits = await search_dishes(session, query=query, **common)
 
     relaxed_note = ""
-    if not hits and query:
-        # Distinguish "we do not serve this" from "we serve it but you cannot
-        # eat it". Telling a shellfish-allergic user that prawn curry does not
-        # exist is false, and it hides the reason they should actually know.
-        unsafe_matches = await search_dishes(
-            session, query=query, include_unsafe=True, **common
-        )
+    blocked: list[BlockedMatch] = []
 
+    name_matched = False
+    if query:
+        # The same search, without the safety filter. Anything present there
+        # and absent here was removed for a profile reason -- price, rating and
+        # ETA filters apply identically to both, so they cannot show up as a
+        # false "blocked".
+        #
+        # The phrase is tried first, then its individual words. "Chicken
+        # biryani" is named on no menu, but "chicken" is, and a vegetarian who
+        # asks for it deserves to be told that chicken is the problem rather
+        # than that we have never heard of the dish.
+        for term in _query_terms(query):
+            unsafe_matches = await search_dishes(
+                session, query=term, include_unsafe=True, **common
+            )
+            if not unsafe_matches:
+                continue
+
+            # Anchored to the dish NAME, not to whatever the search matched.
+            # Dish search also matches restaurant name and cuisine, so a
+            # vegetarian asking for "dosa" at Dosa Junction would otherwise be
+            # told that the chicken rolls are unavailable -- true, irrelevant,
+            # and exactly the sort of noise that trains a user to skip
+            # warnings.
+            lowered = term.lower()
+            named = [
+                h.dish for h in unsafe_matches if lowered in (h.dish.name or "").lower()
+            ]
+            if not named:
+                continue
+            name_matched = True
+
+            found = _blocked_matches(named, profile)
+            if found:
+                blocked = found
+                break
+
+    if not hits and query:
+        # Nothing safe matched the term at all. Drop the term and offer the
+        # best of what is left, rather than claiming we serve none of it.
         hits = await search_dishes(session, query=None, **common)
 
-        if unsafe_matches:
-            blocked = unsafe_matches[0].dish
-            clash = sorted(set(blocked.allergens or []) & set(profile.allergens))
-            if clash:
-                why = f"they contain {', '.join(clash)}, which this user reacts to"
-            else:
-                why = f"they do not fit a {profile.diet} diet"
-            relaxed_note = (
-                f"{len(unsafe_matches)} dish(es) matching {query!r} exist here, but "
-                f"{why}, so they cannot be ordered. Tell the user this plainly in one "
-                "sentence before suggesting anything else, then offer the "
-                "alternatives below."
-            )
-        elif hits:
-            relaxed_note = (
-                f"Nothing is named {query!r}, so that word was ignored; everything "
-                "else you asked for still applies. Say so when you answer."
-            )
+    if blocked:
+        reasons = sorted({b.reason for b in blocked})
+        names = sorted({b.name for b in blocked})[:3]
+        relaxed_note = (
+            f"{len(blocked)} dish(es) matching {query!r} exist here "
+            f"({', '.join(names)}) but cannot be ordered: {'; '.join(reasons)}. "
+            "Say this to the user plainly in one sentence BEFORE you offer "
+            "anything else. Do not substitute silently."
+        )
+    elif query and not hits:
+        relaxed_note = f"Nothing matching {query!r} is on any menu here."
+    elif query and not name_matched:
+        relaxed_note = (
+            f"No dish is named {query!r}, so that word was treated as a hint rather "
+            "than a name; everything else you asked for still applies. Say so when "
+            "you answer."
+        )
 
     grouped: dict[str, list[DishHit]] = {}
     for hit in hits:
@@ -300,7 +414,7 @@ async def search_restaurants(
     else:
         out.sort(key=lambda r: (-float(r.restaurant.rating or 0), r.best_eta_minutes))
 
-    return out[:limit]
+    return RestaurantSearch(hits=out[:limit], note=relaxed_note, blocked=blocked)
 
 
 async def get_menu(

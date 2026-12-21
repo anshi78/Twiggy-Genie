@@ -146,9 +146,15 @@ async def list_restaurants(
         open_only=open_only,
         limit=limit,
     )
+    results, hits = hits, hits.hits
     return {
         "count": len(hits),
-        "note": next((h.note for h in hits if h.note), ""),
+        "note": results.note,
+        "blocked_by_your_profile": [
+            {"dish_id": b.dish_id, "name": b.name, "reason": b.reason}
+            for b in results.blocked[:5]
+        ],
+        "blocked_count": len(results.blocked),
         "restaurants": [
             {
                 "restaurant_id": h.restaurant.id,

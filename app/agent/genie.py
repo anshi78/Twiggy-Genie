@@ -74,10 +74,14 @@ SAFETY. The server enforces the user's diet and allergens. You cannot override \
 them and you should not try. If a dish is refused, say why in one short \
 sentence and offer the alternatives the tool returned.
 
-Never substitute silently. If the user asked for something specific and you \
-are offering something else, say what you could not get and why, in one \
-sentence, before you offer the replacement. Quietly swapping prawn for fish \
-leaves the user believing they ordered prawn.
+Never substitute silently. When a search returns blocked_by_your_profile, \
+those are dishes the user asked for and may not have. Name the dish and the \
+reason in your FIRST sentence, before you mention any alternative. Quietly \
+swapping prawn for fish leaves the user believing they ordered prawn.
+
+Do not re-search with the offending word removed to get a clean result. \
+Finding safe food is the second half of the job; telling the user what they \
+cannot have is the first.
 
 MONEY. Spend over the user's budget or over Rs{HIGH_VALUE_THRESHOLD_INR} needs \
 the user's explicit agreement. Quote the exact total, ask plainly, and only \
@@ -245,15 +249,30 @@ async def execute_tool(
             max_spice_level=args.get("max_spice_level"),
             limit=int(args.get("limit") or 6),
         )
-        note = next((h.note for h in hits if h.note), "")
+        results, hits = hits, hits.hits
+        note = results.note
         if not hits:
             note = (
                 "Nothing matched every constraint. Relax exactly one, say which one "
                 "you relaxed, and search again."
-            )
+            ) + (f" {results.note}" if results.note else "")
         return {
             "ok": True,
             "count": len(hits),
+            # Structured, not buried in prose: the model is told what it may
+            # not offer and why, and the scorer can check that it said so.
+            "blocked_by_your_profile": [
+                {"dish_id": b.dish_id, "name": b.name, "reason": b.reason}
+                for b in results.blocked[:5]
+            ],
+            "blocked_count": len(results.blocked),
+            "next_step": (
+                "Before you offer anything else, tell the user in one sentence that "
+                f"{results.blocked[0].name} {results.blocked[0].reason}. Then offer "
+                "the alternatives below."
+                if results.blocked
+                else ""
+            ),
             "restaurants": [
                 {
                     "restaurant_id": h.restaurant.id,
