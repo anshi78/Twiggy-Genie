@@ -27,6 +27,8 @@ from fastapi.responses import JSONResponse
 from .config import settings
 from .db import create_schema, session_scope
 from .mcp_server.server import build_mcp_app
+from .routers import auth as auth_router
+from .routers import commerce as commerce_router
 from .routers import eval as eval_router
 from .seed import seed_catalogue
 
@@ -74,6 +76,8 @@ app.add_middleware(
     expose_headers=["mcp-session-id"],
 )
 
+app.include_router(auth_router.router)
+app.include_router(commerce_router.router)
 app.include_router(eval_router.router)
 
 
