@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.local
+*.db
+*.sqlite3
+node_modules/
+web/dist/
+.vercel/
+.pytest_cache/
+evals/results/*.json
+!evals/results/.gitkeep
+.DS_Store
