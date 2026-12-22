@@ -447,7 +447,11 @@ async def main() -> int:
         encoding="utf-8",
     )
     write_markdown(summary, scores, md_path)
-    write_markdown(summary, scores, latest_md)
+    if not args.only:
+        # A targeted re-test of two intents is not the headline, and the README
+        # links latest.md as though it were. Debugging runs keep their own
+        # timestamped report and leave the headline alone.
+        write_markdown(summary, scores, latest_md)
 
     print("\n" + "=" * 70)
     print(f"task success        {summary['task_success']}/{summary['intents_completed']} "
