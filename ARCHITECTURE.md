@@ -231,6 +231,64 @@ across its dishes, not the sum: a kitchen cooks in parallel.
 
 ---
 
+## Saying no out loud
+
+The kernel guarantees that nothing unsafe reaches a cart. It cannot guarantee
+that the user is *told*, and those are different failures.
+
+Both showed up in the evals. Asked for egg fried rice, the agent added a
+different fried rice and wrote "Added Schezwan Fried Rice — shall I place the
+order?". The cart was clean. The user had no way to know their request had been
+declined. A guardrail that silently substitutes has swapped a visible refusal
+for an invisible one, which is worse: the user now believes something false
+about their own order.
+
+The first attempt at a fix was to tell the model. `search_restaurants` returns
+a typed `blocked_by_your_profile` list and a `next_step` string saying, in so
+many words, to name the dish and the reason before offering anything else. A
+20B model ignored it. So did a 120B model. That is not a bug in either model —
+it is what *advice to a model* is worth, and the whole premise of this codebase
+is that nothing load-bearing should depend on it.
+
+So the disclosure moved into `enforce_disclosure()` in `app/agent/genie.py`,
+which runs after the model has finished and before the reply leaves the server:
+
+```
+model finishes  ->  enforce_disclosure(state, text)  ->  SSE "text" event
+```
+
+It is a string check over the finished reply, in three ordered cases:
+
+1. **The city does not carry that cuisine.** The server says so first. (The
+   supplied catalogue leaves 16 of its 48 city/cuisine pairs empty — Hyderabad
+   has no Chinese restaurant at all — so this is not hypothetical.)
+2. **A dish was refused by name** and the reply mentions neither the dish nor
+   the allergen behind it. The server states the refusal ahead of the model's
+   text.
+3. **The user raised a constraint in that message** and the answer sails past
+   it. The server appends how many dishes were filtered and why.
+
+Three properties made it worth doing this way:
+
+- **No extra model call.** It is string containment over text already in
+  memory, so it adds no latency and no cost, and it cannot itself fail.
+- **It cannot be argued out of firing.** Nothing in a restaurant description,
+  a menu item or a user message reaches it; it reads only the catalogue's own
+  verdict and the finished reply.
+- **It is narrow on purpose.** Case 3 requires the user to have just said the
+  thing out loud, and counts only the reasons it names — a vegetarian is not
+  told that the chicken was left out, because a product that appends a
+  disclaimer to every reply teaches people to skip disclaimers.
+
+The same facts reach external MCP callers as typed fields
+(`cuisine_unavailable`, `blocked_by_your_profile`,
+`excluded_by_your_profile`), because the graded harness runs its own agent and
+cannot see our post-processing. For that path the fields are all we can offer —
+which is exactly why the field names and their schema descriptions say what to
+do with them.
+
+---
+
 ## Trade-offs, stated plainly
 
 | Decision | Cost | Why anyway |
@@ -244,6 +302,7 @@ across its dishes, not the sum: a kitchen cooks in parallel.
 | No taxes, no delivery fee | Less realistic | The dataset defines none, and the graded `max_total` checks compare against item totals. Inventing fees would fail tests for the sake of flavour. |
 | Seeding runs on startup | A count query on every cold start | It is idempotent and cheap, and it means a fresh deploy is never an empty catalogue. |
 | A ninth MCP tool, `clear_cart` | A grader expecting exactly eight sees one more | The brief fixes eight names and their behaviour; it does not forbid a ninth, and every named tool is untouched. Without it the only way to switch restaurants is to zero each line separately -- we watched a model spend a whole turn doing that and then give up. The refusal now names the remedy, and the remedy is one call. |
+| The server can prepend text to a model reply | The reply is no longer purely the model's | A silent substitution is a safety failure the kernel cannot catch, and three eval intents hit it on two different models. Advice in a prompt did not fix it; a string check after the fact does, for no latency and no tokens. |
 | Argon2id, not bcrypt | Slightly slower | Memory-hard, and the current recommendation. `passlib` is unmaintained, so `argon2-cffi` is used directly. |
 
 ---

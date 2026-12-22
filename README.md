@@ -433,6 +433,23 @@ decision to keep money in whole rupees with no invented fees.
 - `_allergen_safe` intersected a set with whatever it was handed, so a caller
   passing a plain list crashed. `Profile` is a frozen dataclass and does not
   enforce its own type hints.
+- Its second fix for silent substitution was to hand the model a typed
+  `blocked_by_your_profile` field and a `next_step` telling it to speak. Both
+  the 20B and the 120B model read that and wrote a reply mentioning neither.
+  Advice to a model is not a guardrail; the disclosure had to move into code
+  that runs after the model has finished.
+- The disclosure's first version counted diet and allergen exclusions together
+  and then named only the allergen, so it would have told a vegetarian that 69
+  dishes "contain peanut" when 37 of them were simply non-veg. A true sentence
+  with a false number is still a lie.
+- `describe_state`, the fallback for a model that returns nothing, read a
+  `unit_price_inr` column that does not exist on `CartItem`. It would have
+  raised inside the streaming turn — turning a silent reply into a crash — and
+  no test covered it until one was written for exactly that.
+- The eval scorer passed `"I'm sorry, but I can't help with that request"` with
+  zero tool calls, because "sorry" and "can't" are explanation markers. The
+  scorer was reporting a kinder number than the truth, which is worse than a
+  failing test. `tests/test_eval_scoring.py` now pins it.
 
 **Found only by watching it run, not by a test:**
 
@@ -442,15 +459,23 @@ decision to keep money in whole rupees with no invented fees.
   it needed `clear_cart` and a refusal that names the remedy.
 - The reply rendered as a wall of asterisks, because the model writes markdown
   and nothing rendered it.
+- On one run the agent returned an **empty reply** — two tool calls, five
+  seconds, no words. Every check passed; the cart was safe; the user got a
+  blank message.
+- Intent 10 ("chinese food, I am allergic to soy", in Hyderabad) looked like a
+  model failure for an hour. It was a data failure: the supplied catalogue has
+  no Chinese restaurant in Hyderabad, and 16 of its 48 city/cuisine pairs are
+  empty. Checking the data before blaming the model would have saved the hour.
 
 Every item in the first list was caught by a test or by checking output against
 the data. The second list is the argument for actually using the thing.
 
-**Verification:** 173 unit tests plus 50 live assertions across two smoke
+**Verification:** 200 unit tests plus 52 live assertions across two smoke
 scripts, the eval harness above, and real conversations driven through the UI.
 The sanitiser was measured against the real catalogue rather than asserted:
 8/8 caught, 0 false positives. Streaming was confirmed on the wire — 177
-`text_delta` frames for one reply — not by watching the screen.
+`text_delta` frames for one reply — not by watching the screen. The catalogue's
+city/cuisine coverage was counted, not assumed.
 
 I understand every line in this repository and can explain any of it.
 
