@@ -17,8 +17,18 @@ export default function Security({ onClose }) {
     api.securityEvents().then(setData).catch((e) => setError(e.message));
   }, []);
 
+  // Escape closes it. A modal that traps you until you find the right button
+  // is the kind of small rudeness people remember.
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay" onClick={onClose} role="dialog" aria-modal="true">
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h2>Prompt injection found in the catalogue</h2>

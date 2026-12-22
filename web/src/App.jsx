@@ -15,6 +15,17 @@ export default function App() {
   const [showSecurity, setShowSecurity] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Light is the default; the choice is remembered. Read once on mount rather
+  // than held in a context -- one boolean used in one place does not need one.
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("twiggy.theme") || "light"
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("twiggy.theme", theme);
+  }, [theme]);
+
   // Server state the chat can change. Pulled fresh after every tool result
   // rather than patched locally, so what is on screen is what is in the
   // database.
@@ -89,7 +100,15 @@ export default function App() {
         <button className="ghost" onClick={() => setShowSecurity(true)}>
           Injection log
         </button>
-        <span className="muted">{user.display_name || user.email}</span>
+        <button
+          className="ghost"
+          title={theme === "light" ? "Switch to dark" : "Switch to light"}
+          aria-label={theme === "light" ? "Switch to dark" : "Switch to light"}
+          onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+        >
+          {theme === "light" ? "\u25D1 Dark" : "\u25D0 Light"}
+        </button>
+        <span className="who-chip">{user.display_name || user.email}</span>
         <button className="ghost" onClick={signOut}>
           Sign out
         </button>
@@ -121,8 +140,8 @@ export default function App() {
               )}
             </div>
             <p className="muted" style={{ fontSize: 12, marginBottom: 0 }}>
-              These are checked by the server on every cart change and again when the
-              order is placed. The model cannot waive them.
+              Checked by the server on every cart change and again when the order is
+              placed. The model cannot waive them.
             </p>
           </div>
 

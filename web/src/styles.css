@@ -1,17 +1,79 @@
+/* Light by default, dark as an override.
+ *
+ * Every colour is a token, so the two themes differ only in the block that
+ * defines them -- no component stylesheet knows which theme is active. That
+ * matters more than it looks: the first version of this file hard-coded dark
+ * values in a dozen rules, and "add a light theme" would have meant editing
+ * all of them and missing some.
+ *
+ * Contrast is chosen, not inherited. The brand orange is bright enough to be
+ * unreadable as text on white, so there are two oranges: --accent for fills
+ * (which carry dark or white ink) and --accent-text for words on a pale
+ * background, which is darkened until it clears WCAG AA.
+ */
+
 :root {
+  --bg: #f6f5f2;
+  --panel: #ffffff;
+  --panel-2: #fbfaf8;
+  --sunken: #f3f1ec;
+  --line: #e7e4de;
+  --line-strong: #d7d2c9;
+
+  --text: #16181c;
+  --muted: #6c7280;
+  --faint: #959aa4;
+
+  --accent: #f26112;
+  --accent-hover: #d95206;
+  --accent-ink: #ffffff;
+  --accent-soft: #fff1e7;
+  --accent-text: #bf4708;
+
+  --good: #0f8a5f;
+  --good-soft: #e8f6ef;
+  --warn: #a96c05;
+  --warn-soft: #fdf3e0;
+  --bad: #c3322a;
+  --bad-soft: #fdeceb;
+
+  --shadow-sm: 0 1px 2px rgba(16, 18, 22, 0.05);
+  --shadow-md: 0 4px 14px rgba(16, 18, 22, 0.07);
+  --shadow-lg: 0 18px 50px rgba(16, 18, 22, 0.18);
+
+  --radius: 14px;
+  --radius-sm: 9px;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+[data-theme="dark"] {
   --bg: #0d0f13;
   --panel: #151920;
-  --panel-2: #1c212a;
+  --panel-2: #1a1f27;
+  --sunken: #0a0c10;
   --line: #262d38;
+  --line-strong: #333c4a;
+
   --text: #e8ecf2;
-  --muted: #8b95a5;
+  --muted: #929cab;
+  --faint: #6d7684;
+
   --accent: #ff7a1a;
+  --accent-hover: #ff8c3a;
+  --accent-ink: #160b02;
   --accent-soft: rgba(255, 122, 26, 0.14);
+  --accent-text: #ff9245;
+
   --good: #3ecf8e;
+  --good-soft: rgba(62, 207, 142, 0.12);
   --warn: #f5b942;
-  --bad: #ff5f56;
-  --radius: 12px;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --warn-soft: rgba(245, 185, 66, 0.12);
+  --bad: #ff6b61;
+  --bad-soft: rgba(255, 95, 86, 0.12);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.55);
 }
 
 * {
@@ -28,58 +90,124 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto,
-    sans-serif;
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto,
+    "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* One visible focus ring everywhere, rather than the browser default in some
+ * places and nothing in others. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 99px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--faint);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ------------------------------------------------------------ controls */
 
 button {
   font: inherit;
   cursor: pointer;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
   color: var(--text);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px 14px;
-  transition: border-color 0.15s, background 0.15s;
+  font-weight: 500;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s,
+    transform 0.08s;
 }
 button:hover:not(:disabled) {
   border-color: var(--accent);
+  color: var(--accent-text);
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
 }
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #150b02;
+  color: var(--accent-ink);
   font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--accent-ink);
+}
+
 button.ghost {
   background: transparent;
+  border-color: transparent;
+  color: var(--muted);
 }
+button.ghost:hover:not(:disabled) {
+  background: var(--sunken);
+  border-color: var(--line);
+  color: var(--text);
+}
+
 button.danger {
   color: var(--bad);
+}
+button.danger:hover:not(:disabled) {
+  border-color: var(--bad);
+  color: var(--bad);
+  background: var(--bad-soft);
 }
 
 input,
 select {
   font: inherit;
-  background: var(--panel-2);
+  background: var(--panel);
   color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 9px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
   width: 100%;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+input::placeholder {
+  color: var(--faint);
 }
 input:focus,
 select:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-/* ------------------------------------------------------------- layout */
+/* -------------------------------------------------------------- layout */
 
 .app {
   display: grid;
@@ -90,27 +218,30 @@ select:focus {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 12px 20px;
+  gap: 12px;
+  padding: 11px 20px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  position: relative;
+  z-index: 5;
 }
 
 .brand {
   display: flex;
   align-items: baseline;
-  gap: 9px;
+  gap: 8px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.021em;
   font-size: 18px;
 }
 .brand span {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .brand small {
   font-weight: 400;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--faint);
+  font-size: 11.5px;
   letter-spacing: 0;
 }
 
@@ -118,100 +249,180 @@ select:focus {
   flex: 1;
 }
 
+.who-chip {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 5px 11px;
+  border-radius: 99px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .columns {
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr) 330px;
+  grid-template-columns: 286px minmax(0, 1fr) 340px;
   min-height: 0;
 }
 
 .col {
   min-height: 0;
   overflow-y: auto;
-  padding: 16px;
+  padding: 18px 16px;
 }
 .col.left {
   border-right: 1px solid var(--line);
-  background: var(--panel);
 }
 .col.right {
   border-left: 1px solid var(--line);
-  background: var(--panel);
 }
 .col.center {
   padding: 0;
   display: grid;
   grid-template-rows: 1fr auto;
+  background: var(--panel);
 }
 
-@media (max-width: 1100px) {
+/* Below the three-column breakpoint the page scrolls as one document.
+ *
+ * Keeping the desktop rules would stack three independently scrolling panes
+ * inside a viewport-height grid, so a phone gets three tiny scroll regions and
+ * no way to reach the cart. The columns therefore give up their own overflow
+ * and the document takes it back. */
+@media (max-width: 1080px) {
+  html,
+  body,
+  #root {
+    height: auto;
+  }
+  .app {
+    height: auto;
+    min-height: 100%;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+  }
   .columns {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(360px, 1fr) auto;
+    grid-template-rows: none;
+  }
+  .col {
+    overflow: visible;
+  }
+  .col.center {
+    display: block;
   }
   .col.left,
   .col.right {
     border: none;
     border-bottom: 1px solid var(--line);
   }
+  .messages {
+    overflow: visible;
+    padding: 20px 16px 4px;
+  }
+  .empty-state {
+    margin-top: 32px;
+  }
+  .composer {
+    position: sticky;
+    bottom: 0;
+    padding: 12px 16px 14px;
+    box-shadow: 0 -4px 14px rgba(16, 18, 22, 0.06);
+  }
+  .col {
+    padding: 14px;
+  }
 }
 
-/* -------------------------------------------------------------- cards */
+@media (max-width: 560px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .who-chip {
+    max-width: 120px;
+  }
+  .msg.user .body {
+    max-width: 100%;
+  }
+}
+
+/* --------------------------------------------------------------- cards */
 
 .card {
-  background: var(--panel-2);
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 14px;
+  padding: 15px;
   margin-bottom: 14px;
+  box-shadow: var(--shadow-sm);
 }
 
 .card h3 {
-  margin: 0 0 10px;
-  font-size: 12px;
+  margin: 0 0 11px;
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--muted);
-  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  font-weight: 700;
 }
 
 .field {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .field label {
   display: block;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--muted);
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 
 .row {
   display: flex;
-  gap: 8px;
+  gap: 9px;
   align-items: center;
 }
 
 .pill {
   display: inline-block;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  border: 1px solid var(--line);
-  background: var(--bg);
+  padding: 3px 10px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
   color: var(--muted);
-  margin: 0 4px 4px 0;
+  margin: 0 5px 5px 0;
 }
 .pill.accent {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
   background: var(--accent-soft);
 }
 .pill.bad {
   color: var(--bad);
-  border-color: rgba(255, 95, 86, 0.4);
+  border-color: transparent;
+  background: var(--bad-soft);
 }
 .pill.good {
   color: var(--good);
-  border-color: rgba(62, 207, 142, 0.4);
+  border-color: transparent;
+  background: var(--good-soft);
+}
+
+button.pill {
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+button.pill:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
 .muted {
@@ -220,49 +431,82 @@ select:focus {
 }
 .error {
   color: var(--bad);
+  background: var(--bad-soft);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
   font-size: 13px;
-  margin-top: 8px;
+  margin-top: 10px;
 }
 
-/* --------------------------------------------------------------- chat */
+/* ---------------------------------------------------------------- chat */
 
 .messages {
   overflow-y: auto;
-  padding: 20px 24px 8px;
+  padding: 24px 24px 10px;
   min-height: 0;
 }
 
 .msg {
-  max-width: 760px;
-  margin: 0 auto 18px;
+  max-width: 740px;
+  margin: 0 auto 20px;
 }
 .msg .who {
-  font-size: 11px;
+  font-size: 10.5px;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin-bottom: 6px;
+  letter-spacing: 0.09em;
+  font-weight: 700;
+  color: var(--faint);
+  margin-bottom: 7px;
 }
 .msg .body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.msg.user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
 .msg.user .body {
   background: var(--accent-soft);
-  border: 1px solid rgba(255, 122, 26, 0.3);
-  border-radius: var(--radius);
-  padding: 10px 14px;
+  color: var(--accent-text);
+  border-radius: var(--radius) var(--radius) 4px var(--radius);
+  padding: 10px 15px;
+  max-width: 85%;
+  font-weight: 500;
+}
+
+.turn-meta {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--faint);
+  font-family: var(--mono);
+}
+
+.empty-state {
+  max-width: 560px;
+  margin: 8vh auto 0;
+  text-align: center;
+  color: var(--muted);
+}
+.empty-state h2 {
+  color: var(--text);
+  font-size: 21px;
+  letter-spacing: -0.02em;
+  margin: 0 0 10px;
 }
 
 .composer {
   border-top: 1px solid var(--line);
-  padding: 14px 24px 18px;
+  padding: 14px 24px 20px;
   background: var(--panel);
 }
 .composer form {
   display: flex;
-  gap: 10px;
-  max-width: 800px;
+  gap: 9px;
+  max-width: 780px;
   margin: 0 auto;
 }
 
@@ -270,52 +514,69 @@ select:focus {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
-  max-width: 800px;
-  margin: 0 auto 10px;
+  max-width: 780px;
+  margin: 0 auto 11px;
 }
 .suggestions button {
-  font-size: 12px;
-  padding: 5px 11px;
+  font-size: 12.5px;
+  padding: 6px 13px;
+  border-radius: 99px;
   color: var(--muted);
+  background: var(--sunken);
+  border-color: var(--line);
+}
+.suggestions button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
-/* --------------------------------------------------------- tool trace */
+/* ----------------------------------------------------------- tool trace */
 
 .trace {
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  margin-bottom: 9px;
   overflow: hidden;
 }
 
 .trace-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   padding: 8px 12px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   user-select: none;
 }
 .trace-head:hover {
-  background: var(--panel-2);
+  background: var(--sunken);
 }
 .trace-head .name {
-  color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.trace-head .args {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .trace-head .ms {
   margin-left: auto;
-  color: var(--muted);
+  color: var(--faint);
   font-size: 11px;
+  flex: none;
 }
 
 .dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--faint);
   flex: none;
 }
 .dot.ok {
@@ -336,36 +597,43 @@ select:focus {
 
 .trace pre {
   margin: 0;
-  padding: 10px 12px;
+  padding: 11px 13px;
   border-top: 1px solid var(--line);
-  background: #0a0c10;
+  background: var(--sunken);
   font-family: var(--mono);
   font-size: 11.5px;
-  line-height: 1.5;
-  color: #c3ccd9;
+  line-height: 1.55;
+  color: var(--muted);
   overflow-x: auto;
   max-height: 320px;
 }
 
 .blocked-banner {
-  border: 1px solid rgba(255, 95, 86, 0.45);
-  background: rgba(255, 95, 86, 0.08);
-  border-radius: var(--radius);
-  padding: 10px 13px;
-  margin-bottom: 12px;
+  border: 1px solid transparent;
+  border-left: 3px solid var(--bad);
+  background: var(--bad-soft);
+  border-radius: var(--radius-sm);
+  padding: 11px 13px;
+  margin-bottom: 11px;
   font-size: 13.5px;
+  color: var(--text);
 }
 .blocked-banner b {
   color: var(--bad);
+  display: block;
+  margin-bottom: 3px;
+}
+.blocked-banner code.inline {
+  color: var(--bad);
 }
 
-/* --------------------------------------------------------------- cart */
+/* ---------------------------------------------------------------- cart */
 
 .line {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: flex-start;
-  padding: 9px 0;
+  padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
 .line:last-child {
@@ -376,47 +644,74 @@ select:focus {
   color: var(--muted);
   font-size: 12px;
   padding-top: 2px;
+  flex: none;
 }
 .line .name {
   flex: 1;
   min-width: 0;
+  font-size: 14px;
 }
 .line .name small {
   display: block;
-  color: var(--muted);
-  font-size: 11px;
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-top: 1px;
 }
 .line .amt {
   font-family: var(--mono);
   font-size: 13px;
+  flex: none;
 }
 
 .total {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  margin-top: 13px;
+  padding-top: 13px;
+  border-top: 2px solid var(--line);
   font-weight: 600;
 }
 .total .big {
-  font-size: 20px;
+  font-size: 21px;
   font-family: var(--mono);
+  letter-spacing: -0.02em;
 }
 
-/* ------------------------------------------------------------- orders */
+/* A callout, not a pill. A full-width outlined pill reads as a text input,
+ * which is the wrong affordance for something the user cannot type into. */
+.notice {
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  border-left: 3px solid var(--warn);
+  background: var(--warn-soft);
+  color: var(--text);
+}
+.notice b {
+  display: block;
+  color: var(--warn);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  margin-bottom: 3px;
+}
+
+/* -------------------------------------------------------------- orders */
 
 .track-bar {
   display: flex;
   gap: 3px;
-  margin: 10px 0 6px;
+  margin: 12px 0 8px;
 }
 .track-bar i {
   flex: 1;
-  height: 4px;
-  border-radius: 2px;
+  height: 5px;
+  border-radius: 99px;
   background: var(--line);
+  transition: background 0.3s;
 }
 .track-bar i.on {
   background: var(--good);
@@ -426,77 +721,103 @@ select:focus {
   font-family: var(--mono);
   font-size: 12px;
   letter-spacing: 0.04em;
+  font-weight: 600;
   color: var(--good);
 }
 
-/* ----------------------------------------------------------- security */
+/* ------------------------------------------------------------ security */
 
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(5, 7, 10, 0.78);
+  background: rgba(22, 24, 28, 0.45);
+  backdrop-filter: blur(3px);
   display: grid;
   place-items: center;
   padding: 24px;
   z-index: 20;
 }
 .sheet {
-  background: var(--panel);
+  background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  width: min(900px, 100%);
+  border-radius: 18px;
+  width: min(920px, 100%);
   max-height: 86vh;
   overflow-y: auto;
-  padding: 22px;
+  padding: 24px;
+  box-shadow: var(--shadow-lg);
 }
 .sheet h2 {
   margin: 0 0 4px;
-  font-size: 19px;
+  font-size: 20px;
+  letter-spacing: -0.02em;
 }
 
 .evt {
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 12px;
-  margin-top: 12px;
-  background: var(--panel-2);
+  padding: 14px;
+  margin-top: 13px;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
 }
-.evt .removed {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--bad);
-  background: rgba(255, 95, 86, 0.07);
-  border-left: 2px solid var(--bad);
-  padding: 7px 10px;
-  margin: 8px 0;
-  white-space: pre-wrap;
-}
+.evt .removed,
 .evt .served {
   font-family: var(--mono);
   font-size: 12px;
-  color: var(--good);
-  background: rgba(62, 207, 142, 0.07);
-  border-left: 2px solid var(--good);
-  padding: 7px 10px;
+  padding: 9px 11px;
+  margin: 7px 0 11px;
   white-space: pre-wrap;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.evt .removed {
+  color: var(--bad);
+  background: var(--bad-soft);
+  border-left: 3px solid var(--bad);
+  text-decoration: line-through;
+  text-decoration-color: rgba(195, 50, 42, 0.35);
+}
+.evt .served {
+  color: var(--good);
+  background: var(--good-soft);
+  border-left: 3px solid var(--good);
+  margin-bottom: 0;
 }
 
 code.inline {
   font-family: var(--mono);
-  font-size: 12px;
-  background: var(--bg);
+  font-size: 11.5px;
+  background: var(--sunken);
   border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 1px 5px;
+  border-radius: 6px;
+  padding: 2px 6px;
   word-break: break-all;
+  color: var(--muted);
 }
+
+/* ---------------------------------------------------------------- auth */
 
 .center-screen {
   display: grid;
   place-items: center;
-  height: 100%;
+  min-height: 100%;
   padding: 24px;
 }
 .auth-box {
-  width: min(420px, 100%);
+  width: min(430px, 100%);
+  box-shadow: var(--shadow-md);
+  padding: 24px;
+}
+.auth-box .lede {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin: 0 0 18px;
+}
+.link-button {
+  width: 100%;
+  margin-top: 10px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-weight: 400;
 }

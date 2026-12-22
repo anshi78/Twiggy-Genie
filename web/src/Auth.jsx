@@ -60,7 +60,7 @@ export default function Auth({ onAuthed }) {
         <div className="brand" style={{ marginBottom: 14 }}>
           Twiggy <span>Genie</span>
         </div>
-        <p className="muted" style={{ marginTop: 0 }}>
+        <p className="lede">
           {mode === "signup"
             ? "Your diet and allergens are enforced in code on every order, not just asked of the model."
             : "Welcome back."}
@@ -156,8 +156,7 @@ export default function Auth({ onAuthed }) {
 
         <button
           type="button"
-          className="ghost"
-          style={{ width: "100%", marginTop: 10, border: "none", color: "var(--muted)" }}
+          className="link-button"
           onClick={() => {
             setMode(mode === "signup" ? "login" : "signup");
             setError("");

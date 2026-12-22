@@ -112,12 +112,13 @@ export default function Chat({ onStateChange, profile }) {
     <>
       <div className="messages">
         {turns.length === 0 && (
-          <div className="msg">
-            <div className="body muted">
-              Ask for food in plain language. Genie searches the catalogue, builds a cart
-              and asks before it orders. Every tool call it makes is shown below the reply,
+          <div className="empty-state">
+            <h2>What are you hungry for?</h2>
+            <p>
+              Ask in plain language. Genie searches the catalogue, builds a cart and asks
+              before it orders — and every tool call it makes is shown with the reply,
               so you can see exactly what happened and why.
-            </div>
+            </p>
           </div>
         )}
 
@@ -147,7 +148,7 @@ export default function Chat({ onStateChange, profile }) {
                   ))}
               </div>
               {turn.done && (
-                <div className="muted" style={{ marginTop: 8, fontSize: 11.5 }}>
+                <div className="turn-meta">
                   {turn.done.tool_calls} tool call
                   {turn.done.tool_calls === 1 ? "" : "s"} &middot; {turn.done.latency_ms} ms
                   &middot; {turn.done.usage?.total_tokens ?? 0} tokens &middot; ~$

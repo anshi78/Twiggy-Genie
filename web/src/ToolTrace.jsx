@@ -28,9 +28,7 @@ function TraceRow({ call }) {
       <div className="trace-head" onClick={() => setOpen(!open)}>
         <span className={`dot ${state}`} />
         <span className="name">{call.name}</span>
-        <span style={{ color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {args}
-        </span>
+        <span className="args">{args}</span>
         {state === "refused" && <span className="pill bad">refused</span>}
         {call.duration_ms != null && <span className="ms">{call.duration_ms} ms</span>}
       </div>

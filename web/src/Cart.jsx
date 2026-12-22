@@ -76,8 +76,9 @@ export default function Cart({ cart, onChange }) {
           ))}
 
           {confirms.map((v, i) => (
-            <div className="pill" key={i} style={{ marginTop: 10, display: "block" }}>
-              Needs your confirmation: {v.message}
+            <div className="notice" key={i}>
+              <b>Needs your confirmation</b>
+              {v.message}
             </div>
           ))}
 
