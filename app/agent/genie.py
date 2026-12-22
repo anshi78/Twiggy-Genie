@@ -358,16 +358,43 @@ async def execute_tool(
                     "restaurant_name": restaurant.name,
                 }
             )
+        codes = {v.code.value for v in result.verdict.violations}
+        # A refusal that does not say what to do next is a dead end, and a model
+        # in a dead end loops. The cart holding another restaurant's food is the
+        # one refusal with an obvious, single-call remedy, so name it.
+        next_step = ""
+        if not result.ok and "mixed_restaurant_cart" in codes:
+            next_step = (
+                "The cart already holds food from another restaurant. Ask the user "
+                "whether to start a new order, and if they agree call clear_cart "
+                "once, then add this dish again. Do not remove items one by one."
+            )
+        elif not result.ok and "allergen_present" in codes:
+            next_step = (
+                "This cannot be overridden. Tell the user which allergen it is, then "
+                "offer the alternatives above."
+            )
+
         return {
             "ok": result.ok,
             "message": result.message,
             "cart_total_inr": result.view.total,
             "item_count": result.view.item_count,
             "alternatives": alternatives,
+            "next_step": next_step,
             "violations": [
                 {"code": v.code.value, "severity": v.severity.value, "message": v.message}
                 for v in result.verdict.violations
             ],
+        }
+
+    if name == "clear_cart":
+        result = await cart_service.clear_cart(session, user)
+        return {
+            "ok": True,
+            "message": "Cart emptied.",
+            "item_count": result.view.item_count,
+            "next_step": "Now add the dish the user asked for.",
         }
 
     if name == "view_cart":
@@ -567,10 +594,32 @@ async def run_turn(
     final_text = ""
 
     for _ in range(MAX_ITERATIONS):
+        # Text is forwarded the moment it arrives. A turn can run thirty
+        # seconds across several tool calls, and a user watching a spinner for
+        # that long cannot tell a working agent from a hung one.
+        #
+        # Deltas are buffered per iteration as well as streamed, because the
+        # model often writes a sentence of narration *before* calling a tool
+        # ("Let me check what's available..."). That text is already on the
+        # user's screen, so the final reply must not repeat it -- it is tracked
+        # here and the UI replaces rather than appends.
+        completion: Completion | None = None
+        streamed = ""
         try:
-            completion: Completion = await client.complete(messages, tools=TOOL_SPECS)
+            async for kind, value in client.stream_completion(
+                messages, tools=TOOL_SPECS
+            ):
+                if kind == "delta":
+                    streamed += value
+                    yield {"type": "text_delta", "content": value}
+                else:
+                    completion = value
         except Exception as exc:
             yield {"type": "error", "message": str(exc)}
+            return
+
+        if completion is None:
+            yield {"type": "error", "message": "The model returned no response."}
             return
 
         state.usage.add(completion.usage)
@@ -578,6 +627,11 @@ async def run_turn(
         if not completion.tool_calls:
             final_text = completion.content or ""
             break
+
+        if streamed.strip():
+            # Narration before a tool call. Clear it so the reply that follows
+            # the tool results replaces it instead of stacking underneath.
+            yield {"type": "text_reset"}
 
         messages.append(
             {
@@ -632,9 +686,19 @@ async def run_turn(
         if stop_after_tools:
             # A question was asked; let the model phrase it, then stop.
             try:
-                closing = await client.complete(messages, tools=TOOL_SPECS)
-                state.usage.add(closing.usage)
-                final_text = closing.content or (state.asked[-1] if state.asked else "")
+                closing: Completion | None = None
+                async for kind, value in client.stream_completion(
+                    messages, tools=TOOL_SPECS
+                ):
+                    if kind == "delta":
+                        yield {"type": "text_delta", "content": value}
+                    else:
+                        closing = value
+                if closing is not None:
+                    state.usage.add(closing.usage)
+                final_text = (closing.content if closing else "") or (
+                    state.asked[-1] if state.asked else ""
+                )
             except Exception:
                 final_text = state.asked[-1] if state.asked else ""
             break

@@ -171,6 +171,43 @@ three.
 
 ---
 
+## Streaming, and what is not streamed
+
+The agent loop forwards model text the moment it arrives, as `text_delta`
+events over SSE. A turn here routinely runs fifteen to thirty seconds across
+five or six tool calls, and a user watching a spinner for that long cannot tell
+a working agent from a hung one.
+
+**Tool calls are not streamed the same way.** Their fragments are accumulated
+and handed over only once complete, because a half-parsed function call is not
+something to act on. The only safe reading of a partial tool call is to wait.
+
+One consequence worth naming: models often narrate before calling a tool
+("Let me see what's available..."). That text is already on screen by the time
+the tool runs, so the loop emits a `text_reset` event and the UI replaces
+rather than appends. Without it, every turn would end with its own throat-
+clearing stacked above the real answer.
+
+Retries cover the initial response only. Once bytes have reached the browser,
+replaying the request would emit the opening of the reply twice, so a
+mid-stream failure is reported rather than retried.
+
+The browser parses those frames by hand off a `fetch` body reader rather than
+using `EventSource`, which cannot send an `Authorization` header.
+
+## Rendering model output
+
+Assistant replies are markdown, and they are rendered by building React
+elements -- there is no `dangerouslySetInnerHTML` anywhere in the client, so
+there is no path from model output to the DOM parser at all.
+
+This is the same argument as the sanitiser, applied one layer further out. The
+project's claim is that untrusted text cannot reach anything that acts on it,
+and the model's own output is untrusted text too. A sanitiser you have to trust
+is a weaker guarantee than a renderer that cannot emit markup. Links, images
+and raw HTML are unsupported, which is the point: a reply cannot render a
+clickable link to anywhere.
+
 ## Order lifecycle without a worker
 
 Status is a **pure function of elapsed time**:
@@ -206,6 +243,7 @@ across its dishes, not the sum: a kitchen cooks in parallel.
 | JSON columns instead of Postgres arrays | Allergen filtering happens in Python | SQLite and Postgres run the identical schema, so `git clone && uvicorn` works with no external service. |
 | No taxes, no delivery fee | Less realistic | The dataset defines none, and the graded `max_total` checks compare against item totals. Inventing fees would fail tests for the sake of flavour. |
 | Seeding runs on startup | A count query on every cold start | It is idempotent and cheap, and it means a fresh deploy is never an empty catalogue. |
+| A ninth MCP tool, `clear_cart` | A grader expecting exactly eight sees one more | The brief fixes eight names and their behaviour; it does not forbid a ninth, and every named tool is untouched. Without it the only way to switch restaurants is to zero each line separately -- we watched a model spend a whole turn doing that and then give up. The refusal now names the remedy, and the remedy is one call. |
 | Argon2id, not bcrypt | Slightly slower | Memory-hard, and the current recommendation. `passlib` is unmaintained, so `argon2-cffi` is used directly. |
 
 ---

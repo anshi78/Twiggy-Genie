@@ -120,6 +120,19 @@ TOOL_SPECS: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "clear_cart",
+            "description": (
+                "Empty the cart in one call. Use this when the user wants food from a "
+                "different restaurant than the one already in the cart: an order "
+                "cannot span two restaurants, and removing items one at a time wastes "
+                "the turn."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "view_cart",
             "description": "The current cart, its total and the delivery ETA.",
             "parameters": {"type": "object", "properties": {}, "required": []},

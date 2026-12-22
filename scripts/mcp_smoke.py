@@ -100,7 +100,16 @@ async def main() -> int:
                 "preview_order", "place_order", "track_order", "cancel_order",
             ]
         )
-        record("all 8 required tools exposed", names == required, str(names))
+        # A superset, not an exact match. The brief fixes the names of eight
+        # tools and what they must do; it does not forbid a ninth. clear_cart
+        # is additive -- without it, switching restaurants means zeroing each
+        # line separately, which we watched a model turn into a loop.
+        missing = [name for name in required if name not in names]
+        record(
+            "all 8 required tools exposed",
+            not missing,
+            f"missing={missing}" if missing else f"plus {sorted(set(names) - set(required))}",
+        )
 
         typed_in = all(t.input_schema for t in tools.tools)
         typed_out = sum(1 for t in tools.tools if getattr(t, "output_schema", None))

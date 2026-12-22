@@ -19,6 +19,7 @@ as measured when it was computed is worse than no number.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import dataclass, field
@@ -94,6 +95,22 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+
+
+def _decode_arguments(raw):
+    """Parse a tool call's arguments, tolerating a model that emits bad JSON.
+
+    A malformed call is handed on as ``__malformed__`` rather than raised, so
+    the agent loop can report it back to the model as a tool error and let it
+    correct itself. Crashing the turn teaches it nothing.
+    """
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {"__malformed__": raw or ""}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 @dataclass(slots=True)
@@ -240,6 +257,197 @@ class LLMClient:
             f"{self.provider} unreachable after {max_retries} attempts: {last_error}. "
             "If this is a rate limit, slow the harness down (--pace) or switch to a "
             "smaller model with GROQ_MODEL."
+        )
+
+    async def stream_completion(
+        self,
+        messages: list[dict],
+        *,
+        tools: list[dict] | None = None,
+        temperature: float | None = None,
+        max_retries: int = 5,
+    ):
+        """Yield ``("delta", text)`` as the reply arrives, then ``("done", Completion)``.
+
+        Text appearing word by word is not decoration. A turn here can take
+        thirty seconds or more -- the model searches, adds to a cart, previews
+        an order -- and a user staring at a spinner for that long cannot tell a
+        working agent from a hung one. Streaming is the difference between
+        "slow" and "broken".
+
+        Tool calls are not streamed to the caller the same way: a half-parsed
+        function call is not something to act on. They are accumulated from the
+        deltas and handed over complete, which is the only safe reading of a
+        partial tool call.
+
+        Retries cover the initial response only. Once bytes have reached the
+        caller, replaying the request would emit the opening of the reply
+        twice, so a mid-stream failure is reported rather than retried.
+        """
+        if self.provider == "echo":
+            completion = await self.complete(
+                messages, tools=tools, temperature=temperature
+            )
+            if completion.content:
+                yield ("delta", completion.content)
+            yield ("done", completion)
+            return
+
+        if not self.configured:
+            raise LLMError(
+                f"{self.provider.upper()}_API_KEY is not set. Copy .env.example to "
+                ".env and add it."
+            )
+
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": (
+                settings.llm_temperature if temperature is None else temperature
+            ),
+            "stream": True,
+            # Groq omits usage from a streamed response unless asked, and a turn
+            # with no token count cannot be costed in the eval report.
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+
+        started = time.perf_counter()
+        last_error: Exception | None = None
+
+        async with httpx.AsyncClient(timeout=120) as http:
+            for attempt in range(max_retries):
+                request = http.build_request(
+                    "POST",
+                    self.endpoint,
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                try:
+                    response = await http.send(request, stream=True)
+                except httpx.HTTPError as exc:
+                    last_error = exc
+                    continue
+
+                retryable = response.status_code in (413, 429) or (
+                    response.status_code >= 500
+                )
+                if response.status_code == 400 and attempt < max_retries - 1:
+                    # Groq validates tool-call syntax server-side; an
+                    # unparseable generation is a sampling accident, not a bad
+                    # request, and the same payload usually succeeds next draw.
+                    retryable = b"output_parse_failed" in await response.aread()
+
+                if retryable:
+                    retry_after = response.headers.get("retry-after")
+                    await response.aclose()
+                    last_error = LLMError(f"HTTP {response.status_code}")
+                    try:
+                        delay = float(retry_after) if retry_after else 0.0
+                    except ValueError:
+                        delay = 0.0
+                    if delay <= 0:
+                        delay = 2.0 * (2**attempt)
+                    await asyncio.sleep(min(delay, 45))
+                    continue
+
+                if response.status_code >= 400:
+                    body = await response.aread()
+                    await response.aclose()
+                    raise LLMError(
+                        f"{self.provider} returned HTTP {response.status_code}: "
+                        f"{body.decode('utf-8', 'replace')[:300]}"
+                    )
+
+                try:
+                    async for item in self._consume_stream(response, started):
+                        yield item
+                finally:
+                    await response.aclose()
+                return
+
+        raise LLMError(
+            f"{self.provider} unreachable after {max_retries} attempts: {last_error}. "
+            "If this is a rate limit, slow the harness down (--pace) or switch to a "
+            "smaller model with GROQ_MODEL."
+        )
+
+    async def _consume_stream(self, response, started: float):
+        """Turn an SSE body into text deltas and one final Completion."""
+        content_parts: list[str] = []
+        # Keyed by the index the provider assigns: a model may emit two tool
+        # calls at once and their fragments arrive interleaved.
+        partial: dict[int, dict] = {}
+        finish_reason = "stop"
+        raw_usage: dict = {}
+
+        async for line in response.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+
+            if chunk.get("usage"):
+                raw_usage = chunk["usage"]
+
+            for choice in chunk.get("choices") or []:
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+                delta = choice.get("delta") or {}
+
+                text = delta.get("content")
+                if text:
+                    content_parts.append(text)
+                    yield ("delta", text)
+
+                for raw in delta.get("tool_calls") or []:
+                    index = int(raw.get("index") or 0)
+                    slot = partial.setdefault(
+                        index, {"id": "", "name": "", "arguments": ""}
+                    )
+                    if raw.get("id"):
+                        slot["id"] = raw["id"]
+                    function = raw.get("function") or {}
+                    if function.get("name"):
+                        slot["name"] = function["name"]
+                    if function.get("arguments"):
+                        slot["arguments"] += function["arguments"]
+
+        usage = Usage(
+            prompt_tokens=int(raw_usage.get("prompt_tokens") or 0),
+            completion_tokens=int(raw_usage.get("completion_tokens") or 0),
+            calls=1,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+        tool_calls = [
+            ToolCall(
+                id=slot["id"] or f"call_{index}",
+                name=slot["name"],
+                arguments=_decode_arguments(slot["arguments"]),
+            )
+            for index, slot in sorted(partial.items())
+            if slot["name"]
+        ]
+
+        yield (
+            "done",
+            Completion(
+                content="".join(content_parts),
+                tool_calls=tool_calls,
+                finish_reason=finish_reason,
+                usage=usage,
+            ),
         )
 
     def _parse(self, data: dict, started: float) -> Completion:

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, streamChat } from "./api.js";
+import Markdown from "./Markdown.jsx";
 import ToolTrace from "./ToolTrace.jsx";
 
 /**
@@ -90,6 +91,14 @@ export default function Chat({ onStateChange, profile }) {
               return { calls };
             });
             onStateChange?.();
+          } else if (name === "text_delta") {
+            // Appended, not replaced: this is the stream arriving.
+            patchAssistant((t) => ({ content: t.content + data.content }));
+          } else if (name === "text_reset") {
+            // The model narrated before calling a tool. That text has served
+            // its purpose; the real reply replaces it rather than stacking
+            // underneath it.
+            patchAssistant(() => ({ content: "" }));
           } else if (name === "text") {
             patchAssistant(() => ({ content: data.content }));
           } else if (name === "done") {
@@ -139,13 +148,16 @@ export default function Chat({ onStateChange, profile }) {
                 )}
               </div>
               <ToolTrace calls={turn.calls} />
-              <div className="body">
-                {turn.content ||
-                  (busy && i === turns.length - 1 ? (
-                    <span className="muted">Thinking{"\u2026"}</span>
-                  ) : (
-                    ""
-                  ))}
+              <div className="body" aria-live="polite">
+                {turn.content ? (
+                  <Markdown text={turn.content} />
+                ) : busy && i === turns.length - 1 ? (
+                  <span className="thinking">
+                    Thinking<i />
+                    <i />
+                    <i />
+                  </span>
+                ) : null}
               </div>
               {turn.done && (
                 <div className="turn-meta">

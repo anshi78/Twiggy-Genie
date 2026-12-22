@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     llm_temperature: float = 0.2
-    llm_max_tool_iterations: int = 8
+    llm_max_tool_iterations: int = 10
 
     # --------------------------------------------------------------- misc
     seed_on_startup: bool = True

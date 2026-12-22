@@ -463,6 +463,25 @@ async def add_to_cart(
                 ),
             )
 
+        # A refusal that does not say what to do next is a dead end, and an
+        # agent in a dead end loops -- we watched one spend a whole turn
+        # emptying a cart one item at a time. The mixed-restaurant case is the
+        # one refusal with a single-call remedy, so it names that remedy.
+        if "mixed_restaurant_cart" in codes:
+            remedy = (
+                "The cart already holds food from another restaurant, and one order "
+                "cannot span two. Ask the user whether to start a new order; if they "
+                "agree, call clear_cart once and add this dish again. Do not remove "
+                "items one at a time."
+            )
+        elif alternatives:
+            remedy = (
+                "Tell the user plainly why this dish is not possible, then offer the "
+                "alternatives above. Do not retry the same dish_id."
+            )
+        else:
+            remedy = "Tell the user why, and ask what they would like instead."
+
         return AddToCartResult(
             ok=False,
             reason_code=codes[0] if codes else "refused",
@@ -470,13 +489,35 @@ async def add_to_cart(
             cart=_cart_result(result.view),
             alternatives=alternatives,
             violations=_violations(result.verdict),
-            next_step=(
-                "Tell the user plainly why this dish is not possible, then offer the "
-                "alternatives above. Do not retry the same dish_id."
-                if alternatives
-                else "Tell the user why, and ask what they would like instead."
-            ),
+            next_step=remedy,
         )
+
+
+@server.tool(
+    name="clear_cart",
+    description=(
+        "Empty the cart in one call. Use this when the user wants food from a "
+        "different restaurant than the one already in the cart -- an order cannot "
+        "span two restaurants, and removing items one at a time wastes the turn."
+    ),
+    structured_output=True,
+)
+async def clear_cart() -> CartResult:
+    """Empty the cart.
+
+    Not one of the eight tools the brief names, and deliberately additive: every
+    named tool keeps its name and its behaviour. It exists because without it
+    the only way to switch restaurants is to zero each line separately, which
+    turns a one-sentence request into a handful of calls and, on a smaller
+    model, into a loop.
+    """
+    started = time.perf_counter()
+    async with session_scope() as session:
+        user = await _load_user(session)
+        result = await cart_service.clear_cart(session, user)
+        await session.commit()
+        await _log(session, tool="clear_cart", user_id=user.id, started=started)
+        return _cart_result(result.view)
 
 
 @server.tool(

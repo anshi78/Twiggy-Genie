@@ -9,6 +9,27 @@ import { useState } from "react";
  * -- or a judge -- has no way to tell a server-side refusal from the model
  * simply being agreeable, and those two things deserve very different trust.
  */
+/** What each tool is doing, in words a diner would use.
+ *
+ * The raw name still shows, because the trace exists to be checkable and
+ * `add_to_cart` is what a reviewer wants to match against the MCP spec. The
+ * plain-English label sits beside it so the panel is readable by someone who
+ * has never seen the tool list.
+ */
+const LABELS = {
+  search_restaurants: "Searching the menu",
+  get_menu: "Reading a full menu",
+  add_to_cart: "Adding to the cart",
+  remove_from_cart: "Removing from the cart",
+  clear_cart: "Emptying the cart",
+  view_cart: "Checking the cart",
+  preview_order: "Getting the order approved",
+  place_order: "Placing the order",
+  track_order: "Checking the order",
+  cancel_order: "Cancelling the order",
+  ask_user: "Asking you a question",
+};
+
 function statusOf(call) {
   if (!call.result) return "running";
   if (call.result.ok === false) return "refused";
@@ -25,8 +46,20 @@ function TraceRow({ call }) {
 
   return (
     <div className="trace">
-      <div className="trace-head" onClick={() => setOpen(!open)}>
+      <div
+        className="trace-head"
+        onClick={() => setOpen(!open)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setOpen(!open);
+          }
+        }}
+      >
         <span className={`dot ${state}`} />
+        <span className="label">{LABELS[call.name] || call.name}</span>
         <span className="name">{call.name}</span>
         <span className="args">{args}</span>
         {state === "refused" && <span className="pill bad">refused</span>}

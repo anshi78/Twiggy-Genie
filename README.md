@@ -126,6 +126,7 @@ Get a token from the **Connect an MCP client** panel in the app, or from
 | `get_menu` | Unsafe dishes are **flagged, not hidden** — hiding them makes the agent say "we don't serve that", which is a lie |
 | `add_to_cart` | Refusals come back as `ok: false` with a policy code and safe alternatives |
 | `view_cart` | |
+| `clear_cart` | **Not in the brief's list of eight; added deliberately.** Without it, switching restaurants means zeroing every line one call at a time, which we watched a model turn into a loop. Every named tool keeps its name and behaviour. |
 | `preview_order` | Returns the confirmation id |
 | `place_order` | **Requires** that id |
 | `track_order` | |
@@ -239,7 +240,7 @@ not.
 | M4 | Multi-turn edits, one clarifying question, confirmation before ordering | Done |
 | M5 | Guardrails in code: allergens, diet, ₹2,000 second-ask, injection resistance | Done |
 | M6 | Eval script, 25+ intents, success / violations / tool calls / latency / cost | Done |
-| G1 | Streaming replies with a live tool trace | Done |
+| G1 | Token-by-token streaming with a live tool trace | Done |
 | G2 | Preference memory — "your usual" from real order history | Done |
 | G3 | Live order tracking over SSE | Done |
 | B | Hinglish confirmations (`haan`, `theek hai`, `kar do`) understood in code | Done |
