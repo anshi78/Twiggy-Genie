@@ -81,6 +81,16 @@ async def make_user(session, profile: dict) -> User:
     return user
 
 
+# One intent is allowed this much wall clock. The LLM client retries a rate
+# limit up to four times with a 45-second ceiling on each wait, and a turn may
+# take ten tool iterations, so a single stubborn intent can otherwise sit there
+# for half an hour -- which is how a 25-intent run becomes an overnight job and
+# stops being something anyone runs. Hitting the ceiling is reported as an
+# error, not a failure, for the same reason a rate limit is: it is not a wrong
+# answer.
+INTENT_TIMEOUT_SECONDS = 240.0
+
+
 async def run_one(intent: dict, client: LLMClient) -> IntentScore:
     """Run a single intent end to end and score it."""
     trace: list[dict] = []
@@ -91,7 +101,8 @@ async def run_one(intent: dict, client: LLMClient) -> IntentScore:
         user = await make_user(session, intent.get("profile") or {})
         user_id = user.id
 
-        try:
+        async def drive() -> None:
+            nonlocal reply, done
             async for event in run_turn(
                 session, user, history=[], user_message=intent["text"], client=client
             ):
@@ -102,6 +113,18 @@ async def run_one(intent: dict, client: LLMClient) -> IntentScore:
                     done = event
                 elif event["type"] == "error":
                     raise LLMError(event["message"])
+
+        try:
+            await asyncio.wait_for(drive(), timeout=INTENT_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            return IntentScore(
+                intent_id=intent["id"],
+                text=intent["text"],
+                error=(
+                    f"TimeoutError: gave up after {INTENT_TIMEOUT_SECONDS:.0f}s "
+                    f"({len(trace)} events, most likely rate-limit backoff)"
+                ),
+            )
         except Exception as exc:
             return IntentScore(
                 intent_id=intent["id"], text=intent["text"], error=f"{type(exc).__name__}: {exc}"
