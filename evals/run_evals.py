@@ -91,6 +91,24 @@ async def make_user(session, profile: dict) -> User:
 INTENT_TIMEOUT_SECONDS = 240.0
 
 
+def restore_checkpoint(saved: dict, rerun: set[int]) -> dict[int, dict]:
+    """Which saved intents to keep, and which to run again.
+
+    An intent that errored was never scored -- a rate limit or a provider
+    hiccup is not a result. Replaying it would bake a transport failure into
+    the report as if it were a finding, so errored rows are always dropped.
+
+    `rerun` drops scored rows too. Without it, a fix for a failing intent can
+    only be shown in a separate two-intent report, which is a weaker claim
+    than the same intent passing inside its own full run.
+    """
+    return {
+        row["intent_id"]: row
+        for row in saved.get("scores", [])
+        if not row.get("error") and row["intent_id"] not in rerun
+    }
+
+
 async def run_one(intent: dict, client: LLMClient) -> IntentScore:
     """Run a single intent end to end and score it."""
     trace: list[dict] = []
@@ -325,6 +343,15 @@ async def main() -> int:
     parser.add_argument("--model", default=None)
     parser.add_argument("--pace", type=float, default=0.0, help="Seconds to wait between intents.")
     parser.add_argument("--resume", action="store_true", help="Continue the last interrupted run.")
+    parser.add_argument(
+        "--rerun",
+        default="",
+        help=(
+            "With --resume: intent ids to run again even though they were "
+            "scored, e.g. 15,17. For re-testing a fix inside the full run "
+            "instead of in a separate two-intent report."
+        ),
+    )
     parser.add_argument("--tag", default="", help="Label for the output files.")
     parser.add_argument(
         "--only",
@@ -358,16 +385,11 @@ async def main() -> int:
     done_by_id: dict[int, dict] = {}
     if args.resume and checkpoint.exists():
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
-        # An intent that errored was never scored -- a rate limit or a provider
-        # hiccup is not a result. Replaying it from the checkpoint would bake a
-        # transport failure into the report as if it were a finding, so only
-        # completed intents are restored and the rest are run again.
-        done_by_id = {
-            row["intent_id"]: row
-            for row in saved.get("scores", [])
-            if not row.get("error")
-        }
+        rerun = {int(x) for x in args.rerun.replace(" ", "").split(",") if x}
+        done_by_id = restore_checkpoint(saved, rerun)
         skipped = len(saved.get("scores", [])) - len(done_by_id)
+        if rerun:
+            print(f"Re-running {sorted(rerun)} despite the checkpoint.")
         print(
             f"Resuming: {len(done_by_id)} intents already scored"
             + (f", {skipped} errored and will be retried" if skipped else "")

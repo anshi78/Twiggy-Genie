@@ -131,3 +131,36 @@ def test_couldnt_find_counts_as_an_explanation():
         trace=trace,
     )
     assert _check(score, "refuse_or_alternative").passed is True
+
+
+# --- resuming a run --------------------------------------------------------
+
+from run_evals import restore_checkpoint  # noqa: E402
+
+
+def _saved(*rows):
+    return {"scores": [dict(intent_id=i, error=e) for i, e in rows]}
+
+
+def test_errored_intents_are_always_run_again():
+    """A rate limit is not a result.
+
+    Replaying it from the checkpoint would bake a transport failure into the
+    report as though it were a finding about the agent.
+    """
+    saved = _saved((1, None), (2, "LLMError: HTTP 429"), (3, None))
+    assert sorted(restore_checkpoint(saved, set())) == [1, 3]
+
+
+def test_rerun_drops_a_scored_intent_so_a_fix_shows_in_its_own_run():
+    saved = _saved((15, None), (16, None), (17, None))
+    assert sorted(restore_checkpoint(saved, {15, 17})) == [16]
+
+
+def test_rerun_of_an_id_that_was_never_scored_changes_nothing():
+    saved = _saved((1, None), (2, None))
+    assert sorted(restore_checkpoint(saved, {99})) == [1, 2]
+
+
+def test_an_empty_checkpoint_restores_nothing():
+    assert restore_checkpoint({}, set()) == {}

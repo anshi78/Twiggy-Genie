@@ -190,9 +190,15 @@ Full report: [`evals/results/latest.md`](evals/results/latest.md).
 
 ```bash
 python evals/run_evals.py --limit 25
-python evals/run_evals.py --resume            # continue after a rate limit
-python evals/run_evals.py --only 3,15,19     # re-test specific failures
+python evals/run_evals.py --resume                      # continue after a rate limit
+python evals/run_evals.py --only 3,15,19                # re-test specific failures
+python evals/run_evals.py --resume --rerun 15,17        # continue, re-scoring two fixes
 ```
+
+`--only` writes its own timestamped report and leaves `latest.md` alone, so a
+two-intent debugging run cannot pass itself off as the headline. `--rerun`
+exists because showing a fix in a separate two-intent report is a weaker claim
+than the same intent passing inside its own full run.
 
 ### One failure, and what changed
 
@@ -395,7 +401,7 @@ testing the thing that does the grading.
 ## Tests
 
 ```bash
-pytest          # 201 tests, no API key required
+pytest          # 207 tests, no API key required
 ```
 
 - `test_policy_kernel.py` — allergen blocks survive every override, the full
@@ -413,7 +419,8 @@ pytest          # 201 tests, no API key required
   mount and not redirected; the eval-token contract mints a fresh user each
   call and accepts everyday allergen words
 - `test_eval_scoring.py` — the scorer itself, because a bug there reports a
-  kinder number instead of failing
+  kinder number instead of failing; plus what `--resume` may restore, since a
+  rate-limited intent replayed from a checkpoint would read as a finding
 
 Live smoke tests, which do need a running server:
 `scripts/mcp_smoke.py` (22 checks), `scripts/rest_smoke.py` (31),
