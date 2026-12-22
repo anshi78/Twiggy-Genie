@@ -158,106 +158,26 @@ class LLMClient:
         temperature: float | None = None,
         max_retries: int = 5,
     ) -> Completion:
-        if self.provider == "echo":
-            return Completion(
-                content="(echo provider: set GROQ_API_KEY to enable the real agent)",
-                usage=Usage(calls=1),
-            )
-        if not self.api_key:
-            raise LLMError(
-                f"{self.provider.upper()}_API_KEY is not set. Copy .env.example to "
-                ".env and add your key."
-            )
+        """The whole reply at once, for callers that do not want the stream.
 
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": (
-                settings.llm_temperature if temperature is None else temperature
-            ),
-        }
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
-
-        started = time.perf_counter()
-        last_error: Exception | None = None
-
-        async with httpx.AsyncClient(timeout=90) as http:
-            for attempt in range(max_retries):
-                try:
-                    response = await http.post(
-                        self.endpoint,
-                        headers={
-                            "Authorization": f"Bearer {self.api_key}",
-                            "Content-Type": "application/json",
-                        },
-                        json=payload,
-                    )
-                except httpx.HTTPError as exc:
-                    last_error = exc
-                    continue
-
-                # 429, 413 and 5xx are transient; back off and retry. Free
-                # tiers rate limit aggressively and a whole eval run should not
-                # be lost to one throttled call.
-                #
-                # 413 ("request too large") is a rate limit wearing a different
-                # number: Groq returns it when a single request exceeds what is
-                # left of the tokens-per-minute allowance, and the allowance
-                # refills on a timer. Treating it as a hard error would report a
-                # free-tier quota as a malformed request.
-                if response.status_code in (413, 429) or response.status_code >= 500:
-                    last_error = LLMError(
-                        f"HTTP {response.status_code}: {response.text[:200]}"
-                    )
-                    # Free tiers rate-limit on tokens per minute, so the wait
-                    # can legitimately be tens of seconds. Honour Retry-After
-                    # when the provider sends it rather than guessing: guessing
-                    # low just burns another attempt against the same limit.
-                    retry_after = response.headers.get("retry-after")
-                    try:
-                        delay = float(retry_after) if retry_after else 0.0
-                    except ValueError:
-                        delay = 0.0
-                    if delay <= 0:
-                        delay = 2.0 * (2**attempt)
-                    import asyncio
-
-                    await asyncio.sleep(min(delay, 45))
-                    continue
-
-                # Groq validates tool-call syntax server-side and returns 400
-                # `output_parse_failed` when the model emits something it cannot
-                # parse. That is a sampling accident, not a bad request: the
-                # identical payload usually succeeds on the next draw, and
-                # smaller models hit it more often. Retrying is the honest
-                # response; failing the turn would report a model stumble as a
-                # defect in this system.
-                if (
-                    response.status_code == 400
-                    and "output_parse_failed" in response.text
-                    and attempt < max_retries - 1
-                ):
-                    last_error = LLMError("model emitted unparseable tool call")
-                    import asyncio
-
-                    await asyncio.sleep(1.0 + attempt)
-                    continue
-
-                if response.status_code >= 400:
-                    raise LLMError(
-                        f"{self.provider} returned HTTP {response.status_code}: "
-                        f"{response.text[:300]}"
-                    )
-
-                return self._parse(response.json(), started)
-
-        raise LLMError(
-            f"{self.provider} unreachable after {max_retries} attempts: {last_error}. "
-            "If this is a rate limit, slow the harness down (--pace) or switch to a "
-            "smaller model with GROQ_MODEL."
-        )
+        Deliberately a thin collector over `stream_completion` rather than a
+        second request path. It used to be its own implementation -- its own
+        retry loop, its own response parsing -- and once the agent switched to
+        streaming, nothing exercised it. Two paths that are never compared
+        drift, and the one nobody runs is the one that breaks quietly.
+        """
+        completion: Completion | None = None
+        async for kind, value in self.stream_completion(
+            messages,
+            tools=tools,
+            temperature=temperature,
+            max_retries=max_retries,
+        ):
+            if kind == "done":
+                completion = value
+        if completion is None:
+            raise LLMError(f"{self.provider} returned no response.")
+        return completion
 
     async def stream_completion(
         self,
@@ -285,12 +205,11 @@ class LLMClient:
         twice, so a mid-stream failure is reported rather than retried.
         """
         if self.provider == "echo":
-            completion = await self.complete(
-                messages, tools=tools, temperature=temperature
-            )
-            if completion.content:
-                yield ("delta", completion.content)
-            yield ("done", completion)
+            # Deterministic stub: lets the UI, the routing and the tool
+            # plumbing run with no key and no network.
+            text = "(echo provider: set GROQ_API_KEY to enable the real agent)"
+            yield ("delta", text)
+            yield ("done", Completion(content=text, usage=Usage(calls=1)))
             return
 
         if not self.configured:
@@ -448,47 +367,4 @@ class LLMClient:
                 finish_reason=finish_reason,
                 usage=usage,
             ),
-        )
-
-    def _parse(self, data: dict, started: float) -> Completion:
-        raw_usage = data.get("usage") or {}
-        usage = Usage(
-            prompt_tokens=int(raw_usage.get("prompt_tokens") or 0),
-            completion_tokens=int(raw_usage.get("completion_tokens") or 0),
-            calls=1,
-            latency_ms=int((time.perf_counter() - started) * 1000),
-        )
-
-        choices = data.get("choices") or []
-        if not choices:
-            return Completion(content="", usage=usage, finish_reason="empty")
-
-        choice = choices[0]
-        message = choice.get("message") or {}
-
-        tool_calls: list[ToolCall] = []
-        for raw in message.get("tool_calls") or []:
-            function = raw.get("function") or {}
-            arguments = function.get("arguments")
-            if isinstance(arguments, str):
-                try:
-                    arguments = json.loads(arguments or "{}")
-                except json.JSONDecodeError:
-                    # A model that emits malformed JSON must not crash the turn.
-                    # The agent loop reports this back as a tool error so the
-                    # model can correct itself.
-                    arguments = {"__malformed__": function.get("arguments", "")}
-            tool_calls.append(
-                ToolCall(
-                    id=raw.get("id") or f"call_{len(tool_calls)}",
-                    name=function.get("name", ""),
-                    arguments=arguments if isinstance(arguments, dict) else {},
-                )
-            )
-
-        return Completion(
-            content=message.get("content") or "",
-            tool_calls=tool_calls,
-            finish_reason=choice.get("finish_reason") or "stop",
-            usage=usage,
         )
