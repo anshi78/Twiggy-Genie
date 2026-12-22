@@ -130,8 +130,8 @@ class TurnState:
     blocked_seen: list[tuple[str, str]] = field(default_factory=list)
     # Dishes this turn's searches hid for profile reasons without naming them.
     excluded_by_reason: dict[str, int] = field(default_factory=dict)
-    # (cuisine, city) the catalogue simply does not cover.
-    missing_cuisine: tuple[str, str] | None = None
+    # (cuisine, city, whether the word still names dishes here).
+    missing_cuisine: tuple[str, str, bool] | None = None
 
 
 AFFIRMATIVES = {
@@ -282,12 +282,16 @@ def enforce_disclosure(state: TurnState, text: str) -> str:
     low = text.lower()
 
     if state.missing_cuisine:
-        cuisine, city = state.missing_cuisine
+        cuisine, city, as_dish = state.missing_cuisine
         if cuisine.lower() not in low:
-            return (
-                f"There is no {cuisine} place delivering in {city} at the moment, "
-                f"so I looked at what else is nearby.\n\n{text}"
+            opening = (
+                f"No restaurant in {city} is listed under {cuisine}, so I "
+                f"searched for {cuisine.lower()} by dish instead."
+                if as_dish
+                else f"There is no {cuisine} place delivering in {city} at the "
+                "moment, so I looked at what else is nearby."
             )
+            return f"{opening}\n\n{text}"
 
     if state.blocked_seen:
         if any(name.lower() in low for name, _ in state.blocked_seen):
@@ -391,7 +395,11 @@ async def execute_tool(
         results, hits = hits, hits.hits
         state.blocked_seen.extend((b.name, b.reason) for b in results.blocked[:5])
         if results.cuisine_unavailable:
-            state.missing_cuisine = (results.cuisine_unavailable, user.city)
+            state.missing_cuisine = (
+                results.cuisine_unavailable,
+                user.city,
+                results.cuisine_found_as_dish,
+            )
         for reason, count in results.excluded_by_reason.items():
             state.excluded_by_reason[reason] = max(
                 state.excluded_by_reason.get(reason, 0), count

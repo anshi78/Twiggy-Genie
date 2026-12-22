@@ -364,7 +364,7 @@ I have left the run that caught it in `evals/results/` as
 ## Tests
 
 ```bash
-pytest          # 200 tests, no API key required
+pytest          # 201 tests, no API key required
 ```
 
 - `test_policy_kernel.py` — allergen blocks survive every override, the full
@@ -385,7 +385,7 @@ pytest          # 200 tests, no API key required
   kinder number instead of failing
 
 Live smoke tests, which do need a running server:
-`scripts/mcp_smoke.py` (21 checks), `scripts/rest_smoke.py` (31),
+`scripts/mcp_smoke.py` (22 checks), `scripts/rest_smoke.py` (31),
 `scripts/agent_smoke.py` (13, needs an API key).
 
 ---

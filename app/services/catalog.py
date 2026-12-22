@@ -115,6 +115,11 @@ class RestaurantSearch:
     # budget" call for very different answers, and only the catalogue can tell
     # them apart.
     cuisine_unavailable: str = ""
+    # True when that word nonetheless names dishes here, so the hits below are
+    # a dish search standing in for the cuisine filter. Delhi lists no Biryani
+    # restaurant and sells plenty of biryani; saying only the first half of
+    # that is how an agent talks itself into giving up.
+    cuisine_found_as_dish: bool = False
 
     def __iter__(self):  # keeps `for hit in results` working
         return iter(self.hits)
@@ -367,6 +372,18 @@ async def search_restaurants(
 
     hits = await search_dishes(session, query=query, **common)
 
+    cuisine_found_as_dish = False
+    if cuisine_unavailable and not hits:
+        # Retry the dead end as a dish search before handing back an empty
+        # list. An empty list is where a model either gives up or quietly
+        # answers a different question, and both were observed.
+        by_name = await search_dishes(
+            session, **{**common, "cuisine": None, "query": cuisine}
+        )
+        if by_name:
+            hits = by_name
+            cuisine_found_as_dish = True
+
     # The same search with the safety filter off. One extra query buys an
     # honest answer to "what did you not show me, and why" for every search,
     # including the ones that carry no dish name at all.
@@ -469,6 +486,7 @@ async def search_restaurants(
         blocked=blocked,
         excluded_by_reason=excluded_by_reason,
         cuisine_unavailable=cuisine_unavailable,
+        cuisine_found_as_dish=cuisine_found_as_dish,
     )
 
 

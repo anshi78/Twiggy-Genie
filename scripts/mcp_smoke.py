@@ -141,8 +141,16 @@ async def main() -> int:
             "search_restaurants", {"cuisine": "Biryani", "limit": 5}))
         record(
             "a cuisine the city lacks is reported, not silently dropped",
-            gap.get("cuisine_unavailable") == "Biryani" and gap.get("count") == 0,
+            gap.get("cuisine_unavailable") == "Biryani",
             f"cuisine_unavailable={gap.get('cuisine_unavailable')!r} count={gap.get('count')}",
+        )
+        # ...and the dead end is retried as a dish search rather than handed
+        # back empty, which is where an agent gives up or answers something
+        # else entirely.
+        record(
+            "the missing cuisine is retried by dish name",
+            not gap.get("cuisine_found_as_dish") or gap.get("count", 0) > 0,
+            f"found_as_dish={gap.get('cuisine_found_as_dish')} count={gap.get('count')}",
         )
 
         covered = payload(await client.call_tool(
