@@ -267,12 +267,17 @@ def enforce_disclosure(state: TurnState, text: str) -> str:
 
     So this runs after the model has finished, as a string check with no extra
     model call, and nothing in a restaurant description can argue it out of
-    firing. Two cases, in order of how specific the server can be:
+    firing. Three cases, in order of how specific the server can be:
 
-    1. A dish was refused by name -- say which, and why, before the reply.
-    2. Nothing matched by name (a cuisine search, say), but the user raised a
+    1. The city carries no restaurant of the cuisine asked for -- say that
+       first, because no amount of filtering would have helped.
+    2. A dish was refused by name -- say which, and why, before the reply.
+    3. Nothing matched by name (a cuisine search, say), but the user raised a
        constraint in this very message and the answer never acknowledges it --
        say how much was filtered out, after the reply.
+
+    Each case returns early: the user needs the most specific true thing, not
+    all three.
     """
     low = text.lower()
 
