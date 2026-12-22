@@ -102,8 +102,14 @@ class RestaurantSearch:
     # cuisine search ("chinese") matches no dish by name, so `blocked` stays
     # empty even when half the menu is off limits; this is the count that
     # makes that visible.
-    excluded_count: int = 0
-    excluded_reasons: list[str] = field(default_factory=list)
+    # Reason -> how many dishes it removed. A single count would be a lie
+    # waiting to happen: a vegetarian allergic to peanut has most of a menu
+    # removed for being non-veg, and "69 dishes contain peanut" is false.
+    excluded_by_reason: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def excluded_count(self) -> int:
+        return sum(self.excluded_by_reason.values())
     # Set when the user asked for a cuisine this city does not serve at all.
     # "No Chinese place delivers to Hyderabad" and "no Chinese dish fits your
     # budget" call for very different answers, and only the catalogue can tell
@@ -367,8 +373,9 @@ async def search_restaurants(
     all_matches = await search_dishes(
         session, query=query, include_unsafe=True, **common
     )
-    excluded = _blocked_matches([h.dish for h in all_matches], profile)
-    excluded_reasons = sorted({b.reason for b in excluded})
+    excluded_by_reason: dict[str, int] = {}
+    for match in _blocked_matches([h.dish for h in all_matches], profile):
+        excluded_by_reason[match.reason] = excluded_by_reason.get(match.reason, 0) + 1
 
     relaxed_note = ""
     blocked: list[BlockedMatch] = []
@@ -460,8 +467,7 @@ async def search_restaurants(
         hits=out[:limit],
         note=relaxed_note,
         blocked=blocked,
-        excluded_count=len(excluded),
-        excluded_reasons=excluded_reasons,
+        excluded_by_reason=excluded_by_reason,
         cuisine_unavailable=cuisine_unavailable,
     )
 

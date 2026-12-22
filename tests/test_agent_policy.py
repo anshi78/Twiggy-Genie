@@ -206,10 +206,9 @@ def test_nothing_is_added_when_nothing_was_refused():
     assert genie.enforce_disclosure(genie.TurnState(), text) == text
 
 
-def _excluded_state(message, count, reasons):
+def _excluded_state(message, by_reason):
     state = genie.TurnState(user_message=message)
-    state.excluded_seen = count
-    state.excluded_reasons = list(reasons)
+    state.excluded_by_reason = dict(by_reason)
     return state
 
 
@@ -218,8 +217,9 @@ def test_a_cuisine_search_that_ignores_a_stated_allergy_is_annotated():
     # the gap that let intent 10 answer an allergy with a silent biryani.
     state = _excluded_state(
         "chinese food, I am allergic to soy",
-        34,
-        ["contains soy, which you avoid", "not veg"],
+        # The non-veg exclusions are deliberately the larger number: counting
+        # them in would make the sentence claim 70 dishes contain soy.
+        {"contains soy, which you avoid": 34, "not veg": 36},
     )
     out = genie.enforce_disclosure(state, "Paneer Biryani. Shall I order?")
     assert out.endswith("I left 34 dishes out of that search because they contain soy.")
@@ -227,7 +227,7 @@ def test_a_cuisine_search_that_ignores_a_stated_allergy_is_annotated():
 
 def test_the_annotation_is_skipped_when_the_reply_already_says_it():
     state = _excluded_state(
-        "chinese food, I am allergic to soy", 34, ["contains soy, which you avoid"]
+        "chinese food, I am allergic to soy", {"contains soy, which you avoid": 34}
     )
     text = "Most Chinese dishes here use soy, so I picked around it."
     assert genie.enforce_disclosure(state, text) == text
@@ -236,13 +236,13 @@ def test_the_annotation_is_skipped_when_the_reply_already_says_it():
 def test_the_annotation_is_skipped_when_the_user_did_not_raise_it():
     # Otherwise every reply to an allergic user ends in a disclaimer, which is
     # how users learn to skip disclaimers.
-    state = _excluded_state("something spicy", 34, ["contains soy, which you avoid"])
+    state = _excluded_state("something spicy", {"contains soy, which you avoid": 34})
     text = "Added Chilli Paneer."
     assert genie.enforce_disclosure(state, text) == text
 
 
 def test_a_named_refusal_wins_over_the_count():
-    state = _excluded_state("egg fried rice please", 12, ["contains egg, which you avoid"])
+    state = _excluded_state("egg fried rice please", {"contains egg, which you avoid": 12})
     state.blocked_seen = [("Egg Fried Rice", "contains egg, which you avoid")]
     out = genie.enforce_disclosure(state, "Added Schezwan Fried Rice.")
     assert out.startswith("Just so you know: Egg Fried Rice")
@@ -250,7 +250,7 @@ def test_a_named_refusal_wins_over_the_count():
 
 
 def test_one_excluded_dish_reads_in_the_singular():
-    state = _excluded_state("no peanuts please", 1, ["contains peanut, which you avoid"])
+    state = _excluded_state("no peanuts please", {"contains peanut, which you avoid": 1})
     out = genie.enforce_disclosure(state, "Here is a safe option.")
     assert out.endswith("I left 1 dish out of that search because they contain peanut.")
 
@@ -275,8 +275,27 @@ def test_a_missing_cuisine_the_model_mentioned_is_left_alone():
 def test_a_missing_cuisine_outranks_the_excluded_count():
     state = genie.TurnState(user_message="chinese food, I am allergic to soy")
     state.missing_cuisine = ("Chinese", "Hyderabad")
-    state.excluded_seen = 34
-    state.excluded_reasons = ["contains soy, which you avoid"]
+    state.excluded_by_reason = {"contains soy, which you avoid": 34}
     out = genie.enforce_disclosure(state, "Paneer Biryani.")
     assert out.startswith("There is no Chinese place")
     assert "I left 34" not in out
+
+
+def test_diet_only_exclusions_are_not_announced():
+    """A vegetarian does not need telling that the chicken was left out.
+
+    This also guards the number: counting diet exclusions towards a sentence
+    that says "because they contain peanut" would make it false.
+    """
+    state = _excluded_state("I am allergic to peanut", {"not veg": 57})
+    text = "Here are some good options."
+    assert genie.enforce_disclosure(state, text) == text
+
+
+def test_the_count_covers_only_what_the_sentence_names():
+    state = _excluded_state(
+        "allergic to peanut",
+        {"contains peanut, which you avoid": 12, "not veg": 57},
+    )
+    out = genie.enforce_disclosure(state, "Here are some good options.")
+    assert out.endswith("I left 12 dishes out of that search because they contain peanut.")

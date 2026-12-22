@@ -129,8 +129,7 @@ class TurnState:
     # model is told about these; `enforce_disclosure` makes sure the user is.
     blocked_seen: list[tuple[str, str]] = field(default_factory=list)
     # Dishes this turn's searches hid for profile reasons without naming them.
-    excluded_seen: int = 0
-    excluded_reasons: list[str] = field(default_factory=list)
+    excluded_by_reason: dict[str, int] = field(default_factory=dict)
     # (cuisine, city) the catalogue simply does not cover.
     missing_cuisine: tuple[str, str] | None = None
 
@@ -300,22 +299,27 @@ def enforce_disclosure(state: TurnState, text: str) -> str:
         )
         return f"Just so you know: {name} {reason}, so I did not order it.{tail}\n\n{text}"
 
+    # Only the allergen exclusions are worth announcing. A vegetarian does
+    # not need telling that the chicken was left out, and counting those in
+    # would make the number say something the sentence does not.
+    nameable = {
+        reason: count
+        for reason, count in state.excluded_by_reason.items()
+        if _reason_subjects(reason)
+    }
     if (
-        state.excluded_seen
-        and state.excluded_reasons
-        and _user_raised_it(state.user_message, state.excluded_reasons)
-        and not _mentions(low, state.excluded_reasons)
+        nameable
+        and _user_raised_it(state.user_message, nameable)
+        and not _mentions(low, nameable)
     ):
-        subjects = sorted(
-            {w for r in state.excluded_reasons for w in _reason_subjects(r)}
+        subjects = sorted({w for r in nameable for w in _reason_subjects(r)})
+        total = sum(nameable.values())
+        named = ", ".join(subjects[:3])
+        plural = "es" if total != 1 else ""
+        return (
+            f"{text}\n\nI left {total} dish{plural} out of that search because "
+            f"they contain {named}."
         )
-        if subjects:
-            named = ", ".join(subjects[:3])
-            plural = "es" if state.excluded_seen != 1 else ""
-            return (
-                f"{text}\n\nI left {state.excluded_seen} dish{plural} out of that "
-                f"search because they contain {named}."
-            )
 
     return text
 
@@ -383,10 +387,10 @@ async def execute_tool(
         state.blocked_seen.extend((b.name, b.reason) for b in results.blocked[:5])
         if results.cuisine_unavailable:
             state.missing_cuisine = (results.cuisine_unavailable, user.city)
-        state.excluded_seen += results.excluded_count
-        for reason in results.excluded_reasons:
-            if reason not in state.excluded_reasons:
-                state.excluded_reasons.append(reason)
+        for reason, count in results.excluded_by_reason.items():
+            state.excluded_by_reason[reason] = max(
+                state.excluded_by_reason.get(reason, 0), count
+            )
         note = results.note
         if not hits:
             note = (
@@ -405,7 +409,7 @@ async def execute_tool(
             "blocked_count": len(results.blocked),
             "cuisine_unavailable": results.cuisine_unavailable,
             "excluded_by_your_profile_count": results.excluded_count,
-            "excluded_by_your_profile_reasons": results.excluded_reasons,
+            "excluded_by_your_profile_reasons": sorted(results.excluded_by_reason),
             "next_step": (
                 "Before you offer anything else, tell the user in one sentence that "
                 f"{results.blocked[0].name} {results.blocked[0].reason}. Then offer "
