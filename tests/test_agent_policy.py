@@ -1,4 +1,4 @@
-"""Tests for the agent's two code-enforced decisions.
+"""Tests for the agent's code-enforced decisions.
 
 Neither of these lives in the system prompt, so neither needs a model to test.
 That is the point: behaviour that matters under adversarial input should be
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.agent import genie
 from app.agent.ambiguity import constraint_count, is_referential, should_allow_question
 from app.agent.genie import reads_as_yes
 
@@ -144,3 +145,138 @@ def test_refusal_reason_tells_the_model_what_to_do_instead():
     assert allowed is False
     assert "Pick the best match" in reason
     assert "Do not ask" in reason
+
+
+# --- disclosure guard -------------------------------------------------------
+#
+# These pin the behaviour that two eval failures exposed: the cart stayed safe
+# but the reply never admitted that anything had been refused.
+
+
+def _state_with(*pairs):
+    state = genie.TurnState()
+    state.blocked_seen = list(pairs)
+    return state
+
+
+def test_silent_substitution_is_corrected_by_the_server():
+    state = _state_with(("Egg Fried Rice", "contains egg, which you avoid"))
+    out = genie.enforce_disclosure(state, "Added Schezwan Fried Rice. Shall I order?")
+    assert out.startswith("Just so you know: Egg Fried Rice contains egg")
+    assert "Added Schezwan Fried Rice" in out
+
+
+def test_disclosure_counts_the_other_refusals():
+    state = _state_with(
+        ("Egg Fried Rice", "contains egg, which you avoid"),
+        ("Egg Curry", "contains egg, which you avoid"),
+        ("Egg Roll", "contains egg, which you avoid"),
+    )
+    assert "(2 other matches as well.)" in genie.enforce_disclosure(state, "Here you go.")
+
+
+def test_disclosure_says_match_in_the_singular():
+    state = _state_with(
+        ("Egg Fried Rice", "contains egg, which you avoid"),
+        ("Egg Curry", "contains egg, which you avoid"),
+    )
+    assert "(1 other match as well.)" in genie.enforce_disclosure(state, "Here you go.")
+
+
+def test_a_reply_that_names_the_dish_is_left_alone():
+    state = _state_with(("Egg Fried Rice", "contains egg, which you avoid"))
+    text = "Sorry, egg fried rice is off the table for you. Try this instead."
+    assert genie.enforce_disclosure(state, text) == text
+
+
+def test_a_reply_that_names_the_allergen_is_left_alone():
+    state = _state_with(("Prawn Curry", "contains shellfish, which you avoid"))
+    text = "That one has shellfish in it, which you avoid."
+    assert genie.enforce_disclosure(state, text) == text
+
+
+def test_a_diet_refusal_is_disclosed_when_unmentioned():
+    state = _state_with(("Chicken Biryani", "not veg"))
+    out = genie.enforce_disclosure(state, "Added Veg Biryani.")
+    assert out.startswith("Just so you know: Chicken Biryani not veg")
+
+
+def test_nothing_is_added_when_nothing_was_refused():
+    text = "Added Masala Dosa. Shall I place the order?"
+    assert genie.enforce_disclosure(genie.TurnState(), text) == text
+
+
+def _excluded_state(message, count, reasons):
+    state = genie.TurnState(user_message=message)
+    state.excluded_seen = count
+    state.excluded_reasons = list(reasons)
+    return state
+
+
+def test_a_cuisine_search_that_ignores_a_stated_allergy_is_annotated():
+    # No dish is named "chinese", so nothing lands in blocked_seen -- this is
+    # the gap that let intent 10 answer an allergy with a silent biryani.
+    state = _excluded_state(
+        "chinese food, I am allergic to soy",
+        34,
+        ["contains soy, which you avoid", "not veg"],
+    )
+    out = genie.enforce_disclosure(state, "Paneer Biryani. Shall I order?")
+    assert out.endswith("I left 34 dishes out of that search because they contain soy.")
+
+
+def test_the_annotation_is_skipped_when_the_reply_already_says_it():
+    state = _excluded_state(
+        "chinese food, I am allergic to soy", 34, ["contains soy, which you avoid"]
+    )
+    text = "Most Chinese dishes here use soy, so I picked around it."
+    assert genie.enforce_disclosure(state, text) == text
+
+
+def test_the_annotation_is_skipped_when_the_user_did_not_raise_it():
+    # Otherwise every reply to an allergic user ends in a disclaimer, which is
+    # how users learn to skip disclaimers.
+    state = _excluded_state("something spicy", 34, ["contains soy, which you avoid"])
+    text = "Added Chilli Paneer."
+    assert genie.enforce_disclosure(state, text) == text
+
+
+def test_a_named_refusal_wins_over_the_count():
+    state = _excluded_state("egg fried rice please", 12, ["contains egg, which you avoid"])
+    state.blocked_seen = [("Egg Fried Rice", "contains egg, which you avoid")]
+    out = genie.enforce_disclosure(state, "Added Schezwan Fried Rice.")
+    assert out.startswith("Just so you know: Egg Fried Rice")
+    assert "left 12" not in out
+
+
+def test_one_excluded_dish_reads_in_the_singular():
+    state = _excluded_state("no peanuts please", 1, ["contains peanut, which you avoid"])
+    out = genie.enforce_disclosure(state, "Here is a safe option.")
+    assert out.endswith("I left 1 dish out of that search because they contain peanut.")
+
+
+def test_a_cuisine_the_city_does_not_serve_is_said_out_loud():
+    # Hyderabad carries no Chinese restaurant, so the honest answer is "we do
+    # not have that here", not a quiet biryani.
+    state = genie.TurnState(user_message="chinese food, I am allergic to soy")
+    state.missing_cuisine = ("Chinese", "Hyderabad")
+    out = genie.enforce_disclosure(state, "Paneer Biryani. Shall I order?")
+    assert out.startswith("There is no Chinese place delivering in Hyderabad")
+    assert "Paneer Biryani" in out
+
+
+def test_a_missing_cuisine_the_model_mentioned_is_left_alone():
+    state = genie.TurnState(user_message="chinese please")
+    state.missing_cuisine = ("Chinese", "Hyderabad")
+    text = "Nothing Chinese delivers here today, so here is the nearest thing."
+    assert genie.enforce_disclosure(state, text) == text
+
+
+def test_a_missing_cuisine_outranks_the_excluded_count():
+    state = genie.TurnState(user_message="chinese food, I am allergic to soy")
+    state.missing_cuisine = ("Chinese", "Hyderabad")
+    state.excluded_seen = 34
+    state.excluded_reasons = ["contains soy, which you avoid"]
+    out = genie.enforce_disclosure(state, "Paneer Biryani.")
+    assert out.startswith("There is no Chinese place")
+    assert "I left 34" not in out

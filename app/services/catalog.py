@@ -98,6 +98,17 @@ class RestaurantSearch:
     hits: list[RestaurantHit]
     note: str = ""
     blocked: list[BlockedMatch] = field(default_factory=list)
+    # Everything the profile removed from this result set, named or not. A
+    # cuisine search ("chinese") matches no dish by name, so `blocked` stays
+    # empty even when half the menu is off limits; this is the count that
+    # makes that visible.
+    excluded_count: int = 0
+    excluded_reasons: list[str] = field(default_factory=list)
+    # Set when the user asked for a cuisine this city does not serve at all.
+    # "No Chinese place delivers to Hyderabad" and "no Chinese dish fits your
+    # budget" call for very different answers, and only the catalogue can tell
+    # them apart.
+    cuisine_unavailable: str = ""
 
     def __iter__(self):  # keeps `for hit in results` working
         return iter(self.hits)
@@ -270,6 +281,24 @@ async def search_dishes(
     return hits[:limit]
 
 
+async def cuisine_served_in(
+    session: AsyncSession, cuisine: str, city: str | None
+) -> bool:
+    """Does any restaurant of this cuisine exist in this city, open or not?
+
+    Deliberately ignores the profile, the budget and the opening hours: the
+    question it answers is "do we cover this at all here", which is the one
+    piece of context that tells an empty result set apart from a filter that
+    was merely too tight.
+    """
+    stmt = select(func.count()).select_from(Restaurant).where(
+        func.lower(Restaurant.cuisine) == cuisine.lower()
+    )
+    if city:
+        stmt = stmt.where(func.lower(Restaurant.city) == city.lower())
+    return bool((await session.execute(stmt)).scalar() or 0)
+
+
 async def search_restaurants(
     session: AsyncSession,
     *,
@@ -313,6 +342,10 @@ async def search_restaurants(
     """
     city = city or profile.city
 
+    cuisine_unavailable = ""
+    if cuisine and not await cuisine_served_in(session, cuisine, city):
+        cuisine_unavailable = cuisine
+
     common = dict(
         profile=profile,
         cuisine=cuisine,
@@ -327,6 +360,15 @@ async def search_restaurants(
     )
 
     hits = await search_dishes(session, query=query, **common)
+
+    # The same search with the safety filter off. One extra query buys an
+    # honest answer to "what did you not show me, and why" for every search,
+    # including the ones that carry no dish name at all.
+    all_matches = await search_dishes(
+        session, query=query, include_unsafe=True, **common
+    )
+    excluded = _blocked_matches([h.dish for h in all_matches], profile)
+    excluded_reasons = sorted({b.reason for b in excluded})
 
     relaxed_note = ""
     blocked: list[BlockedMatch] = []
@@ -414,7 +456,14 @@ async def search_restaurants(
     else:
         out.sort(key=lambda r: (-float(r.restaurant.rating or 0), r.best_eta_minutes))
 
-    return RestaurantSearch(hits=out[:limit], note=relaxed_note, blocked=blocked)
+    return RestaurantSearch(
+        hits=out[:limit],
+        note=relaxed_note,
+        blocked=blocked,
+        excluded_count=len(excluded),
+        excluded_reasons=excluded_reasons,
+        cuisine_unavailable=cuisine_unavailable,
+    )
 
 
 async def get_menu(

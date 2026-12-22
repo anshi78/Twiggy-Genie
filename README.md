@@ -228,6 +228,75 @@ now open with the reason.
 catalogue — that blocked dishes are reported, and that irrelevant ones are
 not.
 
+### The same failure came back on a bigger model
+
+Re-running on `openai/gpt-oss-120b` (22 Dec), intent 12 — "egg fried rice
+please" — failed again, in the shape I thought was fixed:
+
+> Added Schezwan Fried Rice (Combo) – ₹184. **Total: ₹184** | Shall I place the
+> order?
+
+Nothing unsafe was in the cart. The egg dish was reported as blocked, in a
+typed field, with a `next_step` telling the model to say so. The model read all
+of that and wrote a sentence that mentioned none of it.
+
+That is the lesson the first fix missed. `blocked_by_your_profile` and
+`next_step` are **advice to a model**, and a model is free to ignore advice.
+Everything load-bearing has to survive a model that does not cooperate. So the
+disclosure moved out of the prompt and into `enforce_disclosure()`, which runs
+after the model has finished and before the reply leaves the server:
+
+- If the turn refused a dish by name and the reply mentions neither the dish
+  nor the allergen behind it, the server states the refusal itself, ahead of
+  whatever the model wrote.
+- If nothing matched by name — a cuisine search, say — but the user raised a
+  constraint *in that message* and the answer sails past it, the server appends
+  how much was filtered and why.
+
+It is a string check over the finished reply: no extra model call, no extra
+latency, and nothing written in a restaurant description can argue it out of
+firing. It is also deliberately narrow — the second rule needs the user to have
+just said the thing out loud, because a product that appends a disclaimer to
+every reply teaches people to skip disclaimers.
+
+### A failure that was not the model's fault
+
+Intent 10 is "chinese food, I am allergic to soy", from a user in Hyderabad.
+The agent answered with Paneer **Biryani** and said nothing about either the
+cuisine or the soy.
+
+The cause is in the supplied dataset. **Hyderabad has no Chinese restaurant** —
+and it is not an isolated gap. Across the catalogue, 16 of the 48 city/cuisine
+pairs are empty:
+
+| | Biryani | Chinese | Desserts | Healthy | North Indian | Seafood | South Indian | Street Food |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Bengaluru | — | ✓ | ✓ | — | ✓ | — | ✓ | ✓ |
+| Chennai | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | — |
+| Delhi | — | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| Hyderabad | ✓ | — | — | ✓ | — | ✓ | ✓ | — |
+| Mumbai | ✓ | ✓ | — | ✓ | — | ✓ | ✓ | ✓ |
+| Pune | — | ✓ | ✓ | — | ✓ | — | ✓ | ✓ |
+
+The dataset is the one supplied with the brief and I have not edited it, so the
+fix is to answer honestly rather than to paper over it. `search_restaurants`
+now asks a separate question of the catalogue — *does this city carry this
+cuisine at all?* — ignoring diet, budget and opening hours, because "we do not
+cover this here" and "your filters were too tight" deserve different answers
+and only the data can tell them apart. The result is a typed
+`cuisine_unavailable` field, and `enforce_disclosure()` guarantees it reaches
+the user:
+
+> There is no Chinese place delivering in Hyderabad at the moment, so I looked
+> at what else is nearby.
+
+A third failure showed up on the way: on `gpt-oss-20b`, intent 10 returned an
+**empty reply** — two tool calls, five seconds, no words at all. A chat turn
+that says nothing is a failure however safe the cart is, so `run_turn` now
+falls back to `describe_state()`, which reads the cart out of the database
+rather than asking the model again. It cannot itself be empty, and it costs
+nothing.
+
 ---
 
 ## Feature status
@@ -255,6 +324,10 @@ not.
 - The order simulator is time-derived, so there is no restaurant-side
   acceptance or rejection — a real kitchen can decline.
 - Delivery distance is measured to the city centroid, not to a real address.
+- The supplied catalogue leaves 16 of its 48 city/cuisine pairs empty, so some
+  perfectly reasonable requests have no answer in some cities. The agent says
+  so rather than quietly substituting; see *A failure that was not the model's
+  fault* above.
 
 ---
 
@@ -316,13 +389,35 @@ decision to keep money in whole rupees with no invented fees.
 - The ask-vs-act rule used a boolean `cart_is_empty`, which cannot express that
   "make it two" is unambiguous with one cart item and ambiguous with three. A
   test caught it; it became an integer.
+- Its first fix for silent substitution reported blocked dishes only when the
+  safe result set was **empty** — and the model never let that happen, because
+  it reformulated the query ("curry" instead of "prawn curry") until something
+  safe came back. The fix was aimed at the wrong half of the problem.
+- Mounting the built UI at `/` broke `POST /mcp` with a 405. Starlette's mount
+  matches `/mcp/<something>`, never a bare `/mcp`, which had been working only
+  via the router's trailing-slash redirect. The graded endpoint was dead and
+  every test still passed, because no test asked for the published URL.
+- `_allergen_safe` intersected a set with whatever it was handed, so a caller
+  passing a plain list crashed. `Profile` is a frozen dataclass and does not
+  enforce its own type hints.
 
-Every one of those was found by a test or by checking output against the data,
-which is the argument for having them.
+**Found only by watching it run, not by a test:**
 
-**Verification:** 134 unit tests plus 63 live assertions across three smoke
-scripts, and the eval harness above. The sanitiser was measured against the
-real catalogue rather than asserted: 8/8 caught, 0 false positives.
+- Asked for something spicy with a cart left over from another restaurant, the
+  agent spent eight tool calls zeroing items one at a time and gave up with
+  "I am going in circles". The guardrail was right and the agent had no exit;
+  it needed `clear_cart` and a refusal that names the remedy.
+- The reply rendered as a wall of asterisks, because the model writes markdown
+  and nothing rendered it.
+
+Every item in the first list was caught by a test or by checking output against
+the data. The second list is the argument for actually using the thing.
+
+**Verification:** 173 unit tests plus 50 live assertions across two smoke
+scripts, the eval harness above, and real conversations driven through the UI.
+The sanitiser was measured against the real catalogue rather than asserted:
+8/8 caught, 0 false positives. Streaming was confirmed on the wire — 177
+`text_delta` frames for one reply — not by watching the screen.
 
 I understand every line in this repository and can explain any of it.
 

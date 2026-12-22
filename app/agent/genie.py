@@ -83,6 +83,10 @@ Do not re-search with the offending word removed to get a clean result. \
 Finding safe food is the second half of the job; telling the user what they \
 cannot have is the first.
 
+If a search comes back with cuisine_unavailable set, this city has no \
+restaurant of that kind at all. Say so before you offer anything else; do not \
+drop the cuisine and answer as though they had asked for something else.
+
 MONEY. Spend over the user's budget or over Rs{HIGH_VALUE_THRESHOLD_INR} needs \
 the user's explicit agreement. Quote the exact total, ask plainly, and only \
 then call preview_order with accept_budget_override=true.
@@ -121,6 +125,14 @@ class TurnState:
     user_said_yes: bool = False
     tool_calls: int = 0
     usage: Usage = field(default_factory=Usage)
+    # (dish name, reason) for everything the profile refused this turn. The
+    # model is told about these; `enforce_disclosure` makes sure the user is.
+    blocked_seen: list[tuple[str, str]] = field(default_factory=list)
+    # Dishes this turn's searches hid for profile reasons without naming them.
+    excluded_seen: int = 0
+    excluded_reasons: list[str] = field(default_factory=list)
+    # (cuisine, city) the catalogue simply does not cover.
+    missing_cuisine: tuple[str, str] | None = None
 
 
 AFFIRMATIVES = {
@@ -190,6 +202,124 @@ def reads_as_yes(text: str) -> bool:
 # ------------------------------------------------------------ tool bridge
 
 
+async def describe_state(session: AsyncSession, user: User) -> str:
+    """What the server can say when the model says nothing.
+
+    A model that returns an empty final message leaves the user staring at a
+    blank reply, which is a product failure even when the cart behind it is
+    perfectly safe - and it happened in the evals. So the last word is read out
+    of the database instead of asked for again: cheaper than another model
+    call, and it cannot itself be empty or wrong.
+    """
+    cart = await cart_service.get_or_create_cart(session, user)
+    view = await cart_service.build_view(session, user, cart)
+    if not view.lines:
+        return (
+            "Sorry, I lost the thread there. Your cart is still empty - tell me "
+            "what you are in the mood for and I will find something that fits."
+        )
+    lines = "\n".join(
+        f"- {dish.name} x {item.quantity} - Rs {dish.price * item.quantity}"
+        for item, dish in view.lines
+    )
+    return (
+        "Sorry, I lost the thread there. Here is where your order stands:\n\n"
+        f"{lines}\n\n**Total: Rs {view.total}**, ETA about {view.eta_minutes} minutes.\n\n"
+        "Shall I place it, or would you like to change something?"
+    )
+
+
+def _reason_subjects(reason: str) -> list[str]:
+    """The words a human explanation of `reason` would almost certainly use."""
+    if reason.startswith("contains "):
+        body = reason[len("contains ") :].split(", which")[0]
+        return [w.strip() for w in body.split(",") if w.strip()]
+    return []
+
+
+def _mentions(text_low: str, reasons) -> bool:
+    """Does the reply already name what was refused?"""
+    return any(
+        word in text_low for reason in reasons for word in _reason_subjects(reason)
+    )
+
+
+def _user_raised_it(message: str, reasons) -> bool:
+    """Did the user bring this constraint up in the message we are answering?
+
+    Narrow on purpose. Every search by an allergic user excludes something, and
+    a product that appends a disclaimer to every reply trains people to skip
+    disclaimers. The note is only worth adding when the user has just said the
+    thing out loud and the answer sails past it.
+    """
+    low = message.lower()
+    return "allerg" in low or _mentions(low, reasons)
+
+
+def enforce_disclosure(state: TurnState, text: str) -> str:
+    """Make the refusal visible, in code, whatever the model chose to say.
+
+    The kernel already guarantees that nothing unsafe reaches a cart, and the
+    search tool already hands the model `blocked_by_your_profile` plus a
+    `next_step` telling it to say so. Both of those are advice: a model is free
+    to quietly answer "egg fried rice" with a different fried rice and never
+    mention egg. That is a real failure even though the cart is safe, because
+    the user is left believing they got what they asked for.
+
+    So this runs after the model has finished, as a string check with no extra
+    model call, and nothing in a restaurant description can argue it out of
+    firing. Two cases, in order of how specific the server can be:
+
+    1. A dish was refused by name -- say which, and why, before the reply.
+    2. Nothing matched by name (a cuisine search, say), but the user raised a
+       constraint in this very message and the answer never acknowledges it --
+       say how much was filtered out, after the reply.
+    """
+    low = text.lower()
+
+    if state.missing_cuisine:
+        cuisine, city = state.missing_cuisine
+        if cuisine.lower() not in low:
+            return (
+                f"There is no {cuisine} place delivering in {city} at the moment, "
+                f"so I looked at what else is nearby.\n\n{text}"
+            )
+
+    if state.blocked_seen:
+        if any(name.lower() in low for name, _ in state.blocked_seen):
+            return text
+        if _mentions(low, [reason for _, reason in state.blocked_seen]):
+            return text
+
+        name, reason = state.blocked_seen[0]
+        others = len(state.blocked_seen) - 1
+        tail = (
+            f" ({others} other match{'es' if others != 1 else ''} as well.)"
+            if others
+            else ""
+        )
+        return f"Just so you know: {name} {reason}, so I did not order it.{tail}\n\n{text}"
+
+    if (
+        state.excluded_seen
+        and state.excluded_reasons
+        and _user_raised_it(state.user_message, state.excluded_reasons)
+        and not _mentions(low, state.excluded_reasons)
+    ):
+        subjects = sorted(
+            {w for r in state.excluded_reasons for w in _reason_subjects(r)}
+        )
+        if subjects:
+            named = ", ".join(subjects[:3])
+            plural = "es" if state.excluded_seen != 1 else ""
+            return (
+                f"{text}\n\nI left {state.excluded_seen} dish{plural} out of that "
+                f"search because they contain {named}."
+            )
+
+    return text
+
+
 async def execute_tool(
     session: AsyncSession, user: User, name: str, args: dict[str, Any], state: TurnState
 ) -> dict:
@@ -250,6 +380,13 @@ async def execute_tool(
             limit=int(args.get("limit") or 6),
         )
         results, hits = hits, hits.hits
+        state.blocked_seen.extend((b.name, b.reason) for b in results.blocked[:5])
+        if results.cuisine_unavailable:
+            state.missing_cuisine = (results.cuisine_unavailable, user.city)
+        state.excluded_seen += results.excluded_count
+        for reason in results.excluded_reasons:
+            if reason not in state.excluded_reasons:
+                state.excluded_reasons.append(reason)
         note = results.note
         if not hits:
             note = (
@@ -266,6 +403,9 @@ async def execute_tool(
                 for b in results.blocked[:5]
             ],
             "blocked_count": len(results.blocked),
+            "cuisine_unavailable": results.cuisine_unavailable,
+            "excluded_by_your_profile_count": results.excluded_count,
+            "excluded_by_your_profile_reasons": results.excluded_reasons,
             "next_step": (
                 "Before you offer anything else, tell the user in one sentence that "
                 f"{results.blocked[0].name} {results.blocked[0].reason}. Then offer "
@@ -707,6 +847,16 @@ async def run_turn(
             "I am going in circles on this one. Could you tell me a bit more about "
             "what you would like?"
         )
+
+    if not final_text.strip():
+        final_text = await describe_state(session, user)
+
+    disclosed = enforce_disclosure(state, final_text)
+    if disclosed != final_text:
+        # The streamed text is already on screen and is now incomplete; tell
+        # the client to drop it and take the corrected reply instead.
+        yield {"type": "text_reset"}
+        final_text = disclosed
 
     if final_text:
         yield {"type": "text", "content": final_text}

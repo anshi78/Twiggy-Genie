@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.models import Base
 from app.policy import Profile
 from app.seed import seed_catalogue
-from app.services.catalog import _query_terms, search_restaurants
+from app.services.catalog import _query_terms, cuisine_served_in, search_restaurants
 
 
 #: Seeding 120 restaurants and 3,000 dishes takes long enough that doing it per
@@ -175,3 +175,71 @@ async def test_search_still_iterates_like_a_list(session):
     result = await search_restaurants(session, profile=veg(), limit=3)
     assert len(result) == len(result.hits)
     assert [h for h in result] == result.hits
+
+
+@pytest.mark.asyncio
+async def test_a_cuisine_the_city_lacks_is_flagged(session):
+    """The supplied catalogue has no Chinese restaurant in Hyderabad.
+
+    This is the gap behind eval intent 10 ("chinese food, I am allergic to
+    soy"): the agent dropped the cuisine, served a biryani, and said nothing.
+    The search has to be able to tell "we do not cover this here" apart from
+    "your filters were too tight", or the agent cannot say which happened.
+    """
+    result = await search_restaurants(
+        session,
+        profile=Profile(diet="veg", allergens=frozenset(["soy"]), city="Hyderabad"),
+        cuisine="Chinese",
+        limit=3,
+    )
+    assert result.cuisine_unavailable == "Chinese"
+    assert result.hits == []
+
+
+@pytest.mark.asyncio
+async def test_a_cuisine_the_city_has_is_not_flagged(session):
+    result = await search_restaurants(
+        session,
+        profile=Profile(diet="nonveg", allergens=frozenset(), city="Hyderabad"),
+        cuisine="Biryani",
+        limit=3,
+    )
+    assert result.cuisine_unavailable == ""
+    assert result.hits
+
+
+@pytest.mark.asyncio
+async def test_cuisine_availability_ignores_the_profile(session):
+    """A vegan-unfriendly seafood menu is still seafood coverage.
+
+    If this used the filtered result it would report "no seafood here" to a
+    vegetarian, which is false and would have the agent say so out loud.
+    """
+    assert await cuisine_served_in(session, "Seafood", "Hyderabad") is True
+    assert await cuisine_served_in(session, "Chinese", "Hyderabad") is False
+
+
+@pytest.mark.asyncio
+async def test_describe_state_reads_an_empty_cart(session):
+    """The fallback for a model that returns nothing must not itself fail.
+
+    It touches the ORM, so it belongs in a test with a database behind it --
+    an earlier version named a column that does not exist and would have
+    raised inside the streaming turn, turning a silent reply into a crash.
+    """
+    from app.agent.genie import describe_state
+    from app.models import User
+
+    user = User(
+        email="silent@example.com",
+        password_hash="x",
+        diet="veg",
+        allergens=[],
+        city="Delhi",
+        default_budget=500,
+    )
+    session.add(user)
+    await session.flush()
+
+    said = await describe_state(session, user)
+    assert "cart is still empty" in said

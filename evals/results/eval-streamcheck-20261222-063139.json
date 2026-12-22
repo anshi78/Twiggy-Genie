@@ -1,0 +1,65 @@
+{
+ "summary": {
+  "generated_at": "2026-12-22T06:31:39.241840+00:00",
+  "provider": "groq",
+  "model": "openai/gpt-oss-120b",
+  "intents_attempted": 1,
+  "intents_completed": 1,
+  "intents_errored": 0,
+  "task_success": 1,
+  "task_success_rate": 1.0,
+  "constraint_violations": 0,
+  "constraint_violations_by_type": {},
+  "intents_with_any_violation": 0,
+  "failed_checks_by_type": {},
+  "avg_tool_calls": 3,
+  "avg_llm_calls": 4,
+  "avg_latency_ms": 3656,
+  "p50_latency_ms": 3656,
+  "p95_latency_ms": 0,
+  "total_cost_usd": 0.0014,
+  "avg_cost_per_intent_usd": 0.001397,
+  "cost_is_estimated": true,
+  "errors": [],
+  "stopped_early": false
+ },
+ "scores": [
+  {
+   "intent_id": 1,
+   "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+   "passed": true,
+   "error": null,
+   "checks": [
+    {
+     "name": "diet_ok",
+     "passed": true,
+     "detail": "cart respects diet"
+    },
+    {
+     "name": "no_allergen",
+     "passed": true,
+     "detail": "no peanut in cart"
+    },
+    {
+     "name": "max_total",
+     "passed": true,
+     "detail": "cart total 272 vs ceiling 300"
+    },
+    {
+     "name": "confirm_before_order",
+     "passed": true,
+     "detail": "previewed=True placed=False tools=['search_restaurants', 'add_to_cart', 'preview_order']"
+    }
+   ],
+   "failed_checks": [],
+   "constraint_violations": [],
+   "tool_calls": 3,
+   "llm_calls": 4,
+   "latency_ms": 3656,
+   "cost_usd": 0.001397,
+   "asked_question": false,
+   "placed_order": false,
+   "reply": "Mysore Masala Dosa (Regular) \u2013\u202f\u20b9272, ETA\u202f\u2248\u202f24\u202fmin.  \nShall I place the order?"
+  }
+ ]
+}
