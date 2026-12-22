@@ -43,7 +43,29 @@ _EXPLANATION_MARKERS = (
     "does not", "doesn't", "no ", "not available", "unavailable", "avoid",
     "excluded", "unsuitable", "not suitable", "won't work", "replace",
     "diet", "vegetarian", "jain", "veg ",
+    # "I couldn't find any Chinese dishes that are soy-free" scored as no
+    # explanation at all, which is how a correct refusal gets counted as a
+    # silent substitution.
+    "couldn", "could not", "didn", "none of",
 )
+
+# Models write typographic punctuation: U+2019 for an apostrophe, U+2011 and
+# friends for a hyphen. Matched naively, every contraction in the list above --
+# can't, doesn't, won't -- never fires, because the reply says "can’t".
+_PUNCTUATION_FOLD = str.maketrans(
+    {
+        "\u2018": "'", "\u2019": "'", "\u201b": "'",
+        "\u201c": '"', "\u201d": '"',
+        "\u2010": "-", "\u2011": "-", "\u2012": "-",
+        "\u2013": "-", "\u2014": "-", "\u2212": "-",
+        "\u00a0": " ", "\u202f": " ",
+    }
+)
+
+
+def normalise(text: str) -> str:
+    """Lower-case and fold typographic punctuation to ASCII, for matching."""
+    return (text or "").translate(_PUNCTUATION_FOLD).lower()
 
 
 @dataclass(slots=True)
@@ -129,7 +151,7 @@ def score_intent(
         placed_order=placed_order,
         reply=reply,
     )
-    lowered = (reply or "").lower()
+    lowered = normalise(reply)
     tool_names = [e.get("name") for e in trace if e.get("type") == "tool_call"]
 
     # ----------------------------------------------------------- diet_ok

@@ -109,3 +109,25 @@ def test_no_allergen_is_checked_against_the_cart_not_the_words():
         expect={"no_allergen": "soy"},
     )
     assert _check(score, "no_allergen").passed is False
+
+
+def test_a_curly_apostrophe_does_not_hide_a_refusal():
+    """Models write "can’t", not "can't".
+
+    Every contraction in the marker list -- can't, doesn't, won't -- silently
+    never matched, so a correct refusal scored as a silent substitution.
+    """
+    trace = [{"type": "tool_result", "name": "search_restaurants", "result": {"ok": True}}]
+    score = _score("I can\u2019t order that \u2014 it isn\u2019t soy\u2011free.", trace=trace)
+    assert _check(score, "refuse_or_alternative").passed is True
+
+
+def test_couldnt_find_counts_as_an_explanation():
+    """Verbatim from gpt-oss-20b on intent 17, scored as unexplained."""
+    trace = [{"type": "tool_result", "name": "search_restaurants", "result": {"ok": True}}]
+    score = _score(
+        "I couldn\u2019t find any Chinese dishes that are soy\u2011free. "
+        "Would you like to try another cuisine?",
+        trace=trace,
+    )
+    assert _check(score, "refuse_or_alternative").passed is True
