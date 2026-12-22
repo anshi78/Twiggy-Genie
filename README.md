@@ -290,6 +290,16 @@ the user:
 > There is no Chinese place delivering in Hyderabad at the moment, so I looked
 > at what else is nearby.
 
+That fix was half right, and intent 15 caught the other half. Asked for
+"chicken biryani for two" in Delhi, the agent reported — correctly — that no
+Delhi restaurant is listed under Biryani, handed back an empty list, and
+stopped. Delhi sells plenty of biryani. An unavailable cuisine is now retried
+as a dish search before the empty list is returned, and the sentence says which
+of the two happened:
+
+> No restaurant in Delhi is listed under Biryani, so I searched for biryani by
+> dish instead.
+
 A third failure showed up on the way: on `gpt-oss-20b`, intent 10 returned an
 **empty reply** — two tool calls, five seconds, no words at all. A chat turn
 that says nothing is a failure however safe the cart is, so `run_turn` now

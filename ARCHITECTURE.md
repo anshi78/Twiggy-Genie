@@ -261,7 +261,11 @@ It is a string check over the finished reply, in three ordered cases:
 
 1. **The city does not carry that cuisine.** The server says so first. (The
    supplied catalogue leaves 16 of its 48 city/cuisine pairs empty — Hyderabad
-   has no Chinese restaurant at all — so this is not hypothetical.)
+   has no Chinese restaurant at all — so this is not hypothetical.) The search
+   first retries the dead end as a *dish* search, because Delhi lists no
+   Biryani restaurant and sells plenty of biryani, and the sentence says which
+   of the two happened. Handing back an empty list is where an agent either
+   gives up or quietly answers a different question; both were observed.
 2. **A dish was refused by name** and the reply mentions neither the dish nor
    the allergen behind it. The server states the refusal ahead of the model's
    text.
