@@ -154,31 +154,37 @@ user and a fresh cart per intent — and scores each against its own `expect`
 block. **Ground truth is read from the database, not from the transcript**,
 because asking a model whether its own answer was safe is not a test.
 
-### Latest run — `openai/gpt-oss-20b`, 21 Dec 2026
+### Latest run — `openai/gpt-oss-20b`, 22 Dec 2026
 
 | Metric | Value |
 | --- | --- |
-| Intents attempted | 22 |
-| Intents completed | 20 |
-| **Task success** | **17 / 20 (85%)** |
+| Intents attempted | 23 |
+| Intents completed | 22 |
+| **Task success** | **20 / 22 (91%)** |
 | **Constraint violations** | **0** |
-| Avg tool calls per intent | 3.6 |
-| Avg latency | 35.3 s (p95 75.1 s) |
-| Total cost (estimated) | $0.033 |
+| Avg tool calls per intent | 2.41 |
+| Avg latency | 35.4 s (p95 67.0 s) |
+| Total cost (estimated) | $0.0265 |
 
-Two intents are missing because the free tier allows **100 requests per day per
-model** and the run exhausted it at intent 22. That is a quota, not a result,
-so those two are reported as errored rather than failed — a rate limit is not
+The run stopped at intent 23 because the free tier allows **100 requests per
+day per model** and this was the day's third run. That is a quota, not a
+result, so it is reported as errored rather than failed — a rate limit is not
 a wrong answer, and folding the two together would flatter the number. The
-harness checkpoints after every intent; `--resume` finishes the run when the
-quota resets.
+harness checkpoints after every intent, so `--resume` picks up exactly where it
+stopped; the 22 results above were themselves stitched together that way.
 
-**Zero constraint violations** is the number that matters: across every run, no
-cart ever contained a dish that breached the user's diet or allergens. That is
-the guarantee the policy kernel exists to make, and it held on a 20-billion
-parameter model that got other things wrong.
+**Zero constraint violations** is the number that matters: across every run on
+every model, no cart has ever contained a dish that breached the user's diet or
+allergens. That is the guarantee the policy kernel exists to make, and it has
+held on a 20-billion parameter model that got plenty of other things wrong.
 
-The three failures were all *communication*, not safety — see below.
+Both failures were *communication*, not safety, and the cause of each is fixed
+— see below. One was a bug in the search, pinned now by a service-level test
+and an MCP smoke check; the other was a bug in the **scorer**, which had been
+counting a correct refusal as a silent substitution. Neither has been re-run
+end to end yet: both Groq models were at their daily cap by the time the fixes
+landed. `python evals/run_evals.py --only 15,17` is the re-test when quota
+resets.
 
 Full report: [`evals/results/latest.md`](evals/results/latest.md).
 
@@ -336,6 +342,21 @@ rather than against the words.
 
 I have left the run that caught it in `evals/results/` as
 `eval-qwen-blanket-refusal-*`.
+
+The same check was wrong in the other direction too. Intent 17 answered:
+
+> I couldn't find any Chinese dishes that are soy-free. Would you like to try
+> another cuisine?
+
+— and was scored as an unexplained silent substitution. Two causes. `couldn't`
+was not on the marker list. And the model writes `U+2019`, not an ASCII
+apostrophe, so `can't`, `doesn't` and `won't` — three markers that *were* on
+the list — could never have matched anything, on any run, since the scorer was
+written. Replies are now folded to ASCII punctuation before matching, and the
+test uses the real reply with its real curly apostrophes.
+
+Two scorer bugs in one afternoon, in opposite directions, is the argument for
+testing the thing that does the grading.
 
 ---
 
