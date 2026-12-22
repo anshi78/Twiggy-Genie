@@ -109,6 +109,24 @@ class SearchRestaurantsResult(BaseModel):
         ),
     )
     blocked_count: int = 0
+    cuisine_unavailable: str = Field(
+        default="",
+        description=(
+            "Set when this city has no restaurant of the requested cuisine at "
+            "all, as opposed to none that fits the other filters. Say so "
+            "instead of dropping the cuisine and answering as though the user "
+            "had asked for something else."
+        ),
+    )
+    excluded_by_your_profile: dict[str, int] = Field(
+        default_factory=dict,
+        description=(
+            "Reason -> how many further dishes it removed from this result, for "
+            "dishes the query did not name. Counted per reason on purpose: most "
+            "of what a vegetarian loses is lost for being non-veg, not to an "
+            "allergen, and one combined number would misstate both."
+        ),
+    )
 
 
 class MenuResult(BaseModel):

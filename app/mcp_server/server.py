@@ -304,7 +304,15 @@ async def search_restaurants(
 
         results, hits = hits, hits.hits
         note = results.note
-        if not hits:
+        if results.cuisine_unavailable:
+            # A different answer from "your filters were too tight", and the
+            # caller cannot work it out from an empty list.
+            note = (
+                f"No {results.cuisine_unavailable} restaurant delivers in "
+                f"{city or profile.city} at all. Tell the user that before you "
+                "offer anything else; do not quietly answer with another cuisine."
+            ) + (f" {results.note}" if results.note else "")
+        elif not hits:
             note = (
                 "Nothing matched every constraint. Relax exactly one -- a wider ETA, "
                 "a higher price, or a lower spice level -- tell the user which you "
@@ -335,6 +343,8 @@ async def search_restaurants(
                 for b in results.blocked[:5]
             ],
             blocked_count=len(results.blocked),
+            cuisine_unavailable=results.cuisine_unavailable,
+            excluded_by_your_profile=results.excluded_by_reason,
         )
 
 

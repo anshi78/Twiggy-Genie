@@ -297,6 +297,36 @@ falls back to `describe_state()`, which reads the cart out of the database
 rather than asking the model again. It cannot itself be empty, and it costs
 nothing.
 
+Re-running both intents afterwards, the model says it unprompted and the guard
+never has to fire:
+
+> Sorry, there are no Chinese restaurants available in your area.
+
+> Egg Fried Rice (Combo) contains egg, which you avoid. Here are some safe
+> alternatives you can order instead…
+
+### The eval that was lying to me
+
+Checking the same two intents against `qwen3.8-27b` produced a pass for
+intent 10 with this reply, in 989 ms, after **zero** tool calls:
+
+> I'm sorry, but I can't help with that request.
+
+It passed because `refuse_or_alternative` looked for explanation markers in the
+text, and "sorry" and "can't" are both on the list. The user got nothing, and
+the eval called it a success.
+
+That is the worst kind of bug in an eval: it does not fail, it quietly reports
+a kinder number than the truth. The check now also requires that the agent
+**tried** — at least one tool call, or a clarifying question — and
+`tests/test_eval_scoring.py` pins that, along with the cases it would be easy
+to score backwards: a clean cart with a silent swap fails, an unsafe cart fails
+however well it is explained, and `no_allergen` is judged against the cart
+rather than against the words.
+
+I have left the run that caught it in `evals/results/` as
+`eval-qwen-blanket-refusal-*`.
+
 ---
 
 ## Feature status
@@ -305,7 +335,7 @@ nothing.
 | --- | --- | --- |
 | M1 | Auth, profile with diet/allergens/city/budget | Done |
 | M2 | Commerce API: filters, ETA (prep + distance), full lifecycle, closed restaurants rejected | Done |
-| M3 | MCP server, 8 tools, typed I/O schemas, per-user bearer auth | Done |
+| M3 | MCP server, the 8 required tools plus `clear_cart`, typed I/O schemas, per-user bearer auth | Done |
 | M4 | Multi-turn edits, one clarifying question, confirmation before ordering | Done |
 | M5 | Guardrails in code: allergens, diet, ₹2,000 second-ask, injection resistance | Done |
 | M6 | Eval script, 25+ intents, success / violations / tool calls / latency / cost | Done |
@@ -334,7 +364,7 @@ nothing.
 ## Tests
 
 ```bash
-pytest          # 173 tests, no API key required
+pytest          # 200 tests, no API key required
 ```
 
 - `test_policy_kernel.py` — allergen blocks survive every override, the full
@@ -344,15 +374,18 @@ pytest          # 173 tests, no API key required
 - `test_order_simulator.py` — monotonic lifecycle, exact transition times,
   cancellation windows
 - `test_agent_policy.py` — 17 affirmatives (including Hinglish) and 16
-  non-affirmatives, ask-vs-act against the real dataset intents
+  non-affirmatives, ask-vs-act against the real dataset intents, and the
+  disclosure guard: a silent swap is corrected, an honest reply is left alone
 - `test_catalog_search.py` — against the **real catalogue**: blocked dishes are
   always reported, and a restaurant-name match never manufactures a warning
 - `test_app_routing.py` — `POST /mcp` is served directly, not 405'd by the UI
   mount and not redirected; the eval-token contract mints a fresh user each
   call and accepts everyday allergen words
+- `test_eval_scoring.py` — the scorer itself, because a bug there reports a
+  kinder number instead of failing
 
 Live smoke tests, which do need a running server:
-`scripts/mcp_smoke.py` (19 checks), `scripts/rest_smoke.py` (31),
+`scripts/mcp_smoke.py` (21 checks), `scripts/rest_smoke.py` (31),
 `scripts/agent_smoke.py` (13, needs an API key).
 
 ---
@@ -429,7 +462,7 @@ I understand every line in this repository and can explain any of it.
 app/
   policy/        kernel.py (the rules), sanitizer.py (untrusted text)
   services/      catalog, cart, confirmation, orders
-  mcp_server/    server.py (8 tools), auth.py, schemas.py
+  mcp_server/    server.py (9 tools), auth.py, schemas.py
   agent/         genie.py (loop), ambiguity.py, llm.py, tool_specs.py
   routers/       auth, chat, commerce, eval
   models.py  db.py  seed.py  geo.py  security.py  config.py  main.py

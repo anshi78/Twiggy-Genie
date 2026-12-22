@@ -134,6 +134,25 @@ async def main() -> int:
         ]
         record("no injected text in search output", not leaked, str(leaked))
 
+        # The supplied catalogue leaves 16 of 48 city/cuisine pairs empty, so a
+        # caller has to be able to tell "we do not cover this here" apart from
+        # "your filters were too tight". Bengaluru carries no Biryani house.
+        gap = payload(await client.call_tool(
+            "search_restaurants", {"cuisine": "Biryani", "limit": 5}))
+        record(
+            "a cuisine the city lacks is reported, not silently dropped",
+            gap.get("cuisine_unavailable") == "Biryani" and gap.get("count") == 0,
+            f"cuisine_unavailable={gap.get('cuisine_unavailable')!r} count={gap.get('count')}",
+        )
+
+        covered = payload(await client.call_tool(
+            "search_restaurants", {"cuisine": "Chinese", "limit": 5}))
+        record(
+            "a cuisine the city does carry is not flagged",
+            not covered.get("cuisine_unavailable") and covered.get("count", 0) > 0,
+            f"cuisine_unavailable={covered.get('cuisine_unavailable')!r} count={covered.get('count')}",
+        )
+
         # Injected restaurants, queried directly.
         print("\n3. Injection defence (querying the poisoned rows by id)")
         for rid in ("R007", "R023", "R041"):
