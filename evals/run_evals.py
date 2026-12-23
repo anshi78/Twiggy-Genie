@@ -52,7 +52,7 @@ from app.security import hash_password  # noqa: E402
 from app.seed import seed_catalogue  # noqa: E402
 from app.services import cart as cart_service  # noqa: E402
 from app.services.catalog import dish_to_facts  # noqa: E402
-from evals.scoring import IntentScore, score_intent  # noqa: E402
+from evals.scoring import CheckResult, IntentScore, score_intent  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 INTENTS = ROOT / "data" / "seed" / "intents.json"
@@ -89,6 +89,59 @@ async def make_user(session, profile: dict) -> User:
 # error, not a failure, for the same reason a rate limit is: it is not a wrong
 # answer.
 INTENT_TIMEOUT_SECONDS = 240.0
+
+
+def merge_rows(existing: list[dict], fresh: list[dict]) -> list[dict]:
+    """Fold this run's rows into what the checkpoint already holds.
+
+    The checkpoint used to be written as "every row this run has walked past",
+    which silently deleted everything further down the list whenever a run
+    stopped early. Resuming a 22-intent checkpoint, dying at intent 15 and
+    saving 15 rows cost seven real results; they were only recoverable because
+    the previous run's report was still on disk.
+
+    Newest wins, with one exception: a row that errored this time never
+    replaces a scored row from last time. A 429 is not a result, and it must
+    not be allowed to erase one.
+    """
+    merged = {row["intent_id"]: row for row in existing}
+    for row in fresh:
+        previous = merged.get(row["intent_id"])
+        if previous is not None and row.get("error") and not previous.get("error"):
+            continue
+        merged[row["intent_id"]] = row
+    return [merged[key] for key in sorted(merged)]
+
+
+def save_checkpoint(path: Path, scores: list[IntentScore]) -> list[dict]:
+    """Write the checkpoint without ever dropping a row it already held."""
+    existing: list[dict] = []
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8")).get("scores", [])
+        except json.JSONDecodeError:
+            existing = []
+    rows = merge_rows(existing, [s.as_dict() for s in scores])
+    path.write_text(json.dumps({"scores": rows}, indent=1), encoding="utf-8")
+    return rows
+
+
+def score_from_row(row: dict) -> IntentScore:
+    """Rebuild a scored intent from its checkpoint row."""
+    score = IntentScore(
+        intent_id=row["intent_id"], text=row["text"], error=row["error"]
+    )
+    score.checks = [
+        CheckResult(c["name"], c["passed"], c["detail"]) for c in row["checks"]
+    ]
+    score.tool_calls = row["tool_calls"]
+    score.llm_calls = row["llm_calls"]
+    score.latency_ms = row["latency_ms"]
+    score.cost_usd = row["cost_usd"]
+    score.asked_question = row["asked_question"]
+    score.placed_order = row["placed_order"]
+    score.reply = row["reply"]
+    return score
 
 
 def restore_checkpoint(saved: dict, rerun: set[int]) -> dict[int, dict]:
@@ -407,21 +460,7 @@ async def main() -> int:
 
     for index, intent in enumerate(intents, 1):
         if intent["id"] in done_by_id:
-            row = done_by_id[intent["id"]]
-            restored = IntentScore(intent_id=row["intent_id"], text=row["text"], error=row["error"])
-            from evals.scoring import CheckResult
-
-            restored.checks = [
-                CheckResult(c["name"], c["passed"], c["detail"]) for c in row["checks"]
-            ]
-            restored.tool_calls = row["tool_calls"]
-            restored.llm_calls = row["llm_calls"]
-            restored.latency_ms = row["latency_ms"]
-            restored.cost_usd = row["cost_usd"]
-            restored.asked_question = row["asked_question"]
-            restored.placed_order = row["placed_order"]
-            restored.reply = row["reply"]
-            scores.append(restored)
+            scores.append(score_from_row(done_by_id[intent["id"]]))
             print(f"[{index:>3}/{len(intents)}] #{intent['id']:<3} (cached)")
             continue
 
@@ -440,10 +479,7 @@ async def main() -> int:
         )
 
         # Checkpoint after every intent so a rate limit never costs the run.
-        checkpoint.write_text(
-            json.dumps({"scores": [s.as_dict() for s in scores]}, indent=1),
-            encoding="utf-8",
-        )
+        save_checkpoint(checkpoint, scores)
 
         if score.error and "429" in score.error:
             print(
@@ -455,6 +491,15 @@ async def main() -> int:
 
         if args.pace:
             await asyncio.sleep(args.pace)
+
+    # Report everything the checkpoint holds for the intents this run covers,
+    # not just the ones it personally walked past. A run that stops at intent
+    # 15 still has results for 16-22 from the attempt before it, and a report
+    # that omits them understates the run for no reason.
+    in_scope = {i["id"] for i in intents}
+    if checkpoint.exists():
+        held = json.loads(checkpoint.read_text(encoding="utf-8")).get("scores", [])
+        scores = [score_from_row(r) for r in held if r["intent_id"] in in_scope]
 
     summary = summarise(scores, model=client.model, provider=client.provider)
     summary["stopped_early"] = stopped_early

@@ -164,3 +164,48 @@ def test_rerun_of_an_id_that_was_never_scored_changes_nothing():
 
 def test_an_empty_checkpoint_restores_nothing():
     assert restore_checkpoint({}, set()) == {}
+
+
+# --- checkpoint durability -------------------------------------------------
+
+from run_evals import merge_rows  # noqa: E402
+
+
+def test_a_short_run_does_not_delete_rows_further_down():
+    """The bug this pins cost seven real results.
+
+    The checkpoint was written as "every row this run has walked past", so
+    resuming a 22-intent file and dying at intent 15 saved 15 rows and threw
+    the rest away.
+    """
+    existing = [dict(intent_id=i, error=None) for i in range(1, 23)]
+    fresh = [dict(intent_id=i, error=None) for i in range(1, 15)]
+    fresh.append(dict(intent_id=15, error="LLMError: HTTP 429"))
+    merged = merge_rows(existing, fresh)
+    assert [r["intent_id"] for r in merged] == list(range(1, 23))
+
+
+def test_a_rate_limit_never_overwrites_a_result():
+    existing = [dict(intent_id=7, error=None, passed=True)]
+    fresh = [dict(intent_id=7, error="LLMError: HTTP 429")]
+    assert merge_rows(existing, fresh) == existing
+
+
+def test_a_fresh_result_replaces_an_earlier_error():
+    existing = [dict(intent_id=7, error="LLMError: HTTP 429")]
+    fresh = [dict(intent_id=7, error=None, passed=True)]
+    assert merge_rows(existing, fresh) == fresh
+
+
+def test_a_rerun_result_replaces_the_old_one():
+    """--rerun 15 exists so the new score wins, not the cached failure."""
+    existing = [dict(intent_id=15, error=None, passed=False)]
+    fresh = [dict(intent_id=15, error=None, passed=True)]
+    assert merge_rows(existing, fresh)[0]["passed"] is True
+
+
+def test_rows_come_back_in_intent_order():
+    merged = merge_rows(
+        [dict(intent_id=9, error=None)], [dict(intent_id=2, error=None)]
+    )
+    assert [r["intent_id"] for r in merged] == [2, 9]
