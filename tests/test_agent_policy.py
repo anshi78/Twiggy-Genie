@@ -259,35 +259,22 @@ def test_a_cuisine_the_city_does_not_serve_is_said_out_loud():
     # Hyderabad carries no Chinese restaurant, so the honest answer is "we do
     # not have that here", not a quiet biryani.
     state = genie.TurnState(user_message="chinese food, I am allergic to soy")
-    state.missing_cuisine = ("Chinese", "Hyderabad", False)
+    state.missing_cuisine = ("Chinese", "Hyderabad")
     out = genie.enforce_disclosure(state, "Paneer Biryani. Shall I order?")
     assert out.startswith("There is no Chinese place delivering in Hyderabad")
     assert "Paneer Biryani" in out
 
 
-def test_a_cuisine_that_is_only_a_dish_here_is_described_as_such():
-    """Delhi lists no Biryani restaurant and sells plenty of biryani.
-
-    Saying only the first half of that sent the agent away empty-handed on
-    intent 15, so the sentence has to match what the search actually did.
-    """
-    state = genie.TurnState(user_message="chicken biryani for two")
-    state.missing_cuisine = ("Biryani", "Delhi", True)
-    out = genie.enforce_disclosure(state, "Found two options.")
-    assert out.startswith("No restaurant in Delhi is listed under Biryani")
-    assert "searched for biryani by dish instead" in out
-
-
 def test_a_missing_cuisine_the_model_mentioned_is_left_alone():
     state = genie.TurnState(user_message="chinese please")
-    state.missing_cuisine = ("Chinese", "Hyderabad", False)
+    state.missing_cuisine = ("Chinese", "Hyderabad")
     text = "Nothing Chinese delivers here today, so here is the nearest thing."
     assert genie.enforce_disclosure(state, text) == text
 
 
 def test_a_missing_cuisine_outranks_the_excluded_count():
     state = genie.TurnState(user_message="chinese food, I am allergic to soy")
-    state.missing_cuisine = ("Chinese", "Hyderabad", False)
+    state.missing_cuisine = ("Chinese", "Hyderabad")
     state.excluded_by_reason = {"contains soy, which you avoid": 34}
     out = genie.enforce_disclosure(state, "Paneer Biryani.")
     assert out.startswith("There is no Chinese place")

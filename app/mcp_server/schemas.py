@@ -118,14 +118,6 @@ class SearchRestaurantsResult(BaseModel):
             "had asked for something else."
         ),
     )
-    cuisine_found_as_dish: bool = Field(
-        default=False,
-        description=(
-            "True when cuisine_unavailable is set but the word still names "
-            "dishes here, so these results come from a dish search. Delhi "
-            "lists no Biryani restaurant and sells plenty of biryani."
-        ),
-    )
     excluded_by_your_profile: dict[str, int] = Field(
         default_factory=dict,
         description=(

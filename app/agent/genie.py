@@ -130,8 +130,8 @@ class TurnState:
     blocked_seen: list[tuple[str, str]] = field(default_factory=list)
     # Dishes this turn's searches hid for profile reasons without naming them.
     excluded_by_reason: dict[str, int] = field(default_factory=dict)
-    # (cuisine, city, whether the word still names dishes here).
-    missing_cuisine: tuple[str, str, bool] | None = None
+    # (cuisine, city) the catalogue simply does not cover.
+    missing_cuisine: tuple[str, str] | None = None
 
 
 AFFIRMATIVES = {
@@ -282,16 +282,12 @@ def enforce_disclosure(state: TurnState, text: str) -> str:
     low = text.lower()
 
     if state.missing_cuisine:
-        cuisine, city, as_dish = state.missing_cuisine
+        cuisine, city = state.missing_cuisine
         if cuisine.lower() not in low:
-            opening = (
-                f"No restaurant in {city} is listed under {cuisine}, so I "
-                f"searched for {cuisine.lower()} by dish instead."
-                if as_dish
-                else f"There is no {cuisine} place delivering in {city} at the "
-                "moment, so I looked at what else is nearby."
+            return (
+                f"There is no {cuisine} place delivering in {city} at the "
+                f"moment, so I looked at what else is nearby.\n\n{text}"
             )
-            return f"{opening}\n\n{text}"
 
     if state.blocked_seen:
         if any(name.lower() in low for name, _ in state.blocked_seen):
@@ -395,17 +391,25 @@ async def execute_tool(
         results, hits = hits, hits.hits
         state.blocked_seen.extend((b.name, b.reason) for b in results.blocked[:5])
         if results.cuisine_unavailable:
-            state.missing_cuisine = (
-                results.cuisine_unavailable,
-                user.city,
-                results.cuisine_found_as_dish,
-            )
+            state.missing_cuisine = (results.cuisine_unavailable, user.city)
         for reason, count in results.excluded_by_reason.items():
             state.excluded_by_reason[reason] = max(
                 state.excluded_by_reason.get(reason, 0), count
             )
         note = results.note
-        if not hits:
+        if results.cuisine_unavailable:
+            # Without this the model sees `cuisine_unavailable: "Biryani"`
+            # beside `count: 1` and reports "no biryani available", which is
+            # the opposite of what the tool found. The MCP server has said
+            # this since the field existed; the agent path had not, and a 20B
+            # model read the field name and ignored the count.
+            note = (
+                f"No {results.cuisine_unavailable} restaurant delivers in "
+                f"{user.city} and no dish is named that either. Say so "
+                "plainly, then offer the closest thing or ask what else they "
+                "would like."
+            )
+        elif not hits:
             note = (
                 "Nothing matched every constraint. Relax exactly one, say which one "
                 "you relaxed, and search again."

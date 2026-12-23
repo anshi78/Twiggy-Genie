@@ -308,21 +308,12 @@ async def search_restaurants(
             # A different answer from "your filters were too tight", and the
             # caller cannot work it out from an empty list.
             where = city or profile.city
-            if results.cuisine_found_as_dish:
-                note = (
-                    f"No restaurant in {where} is listed under "
-                    f"{results.cuisine_unavailable}, but the word names dishes "
-                    "here, so these results are a dish search. Say which you "
-                    "did; do not claim the cuisine is unavailable."
-                )
-            else:
-                note = (
-                    f"No {results.cuisine_unavailable} restaurant delivers in "
-                    f"{where} at all, and no dish is named that either. Tell "
-                    "the user before you offer anything else; do not quietly "
-                    "answer with another cuisine."
-                )
-            note = note + (f" {results.note}" if results.note else "")
+            note = (
+                f"No {results.cuisine_unavailable} restaurant delivers in "
+                f"{where} at all, and no dish is named that either. Tell the "
+                "user before you offer anything else; do not quietly answer "
+                "with another cuisine."
+            ) + (f" {results.note}" if results.note else "")
         elif not hits:
             note = (
                 "Nothing matched every constraint. Relax exactly one -- a wider ETA, "
@@ -355,7 +346,6 @@ async def search_restaurants(
             ],
             blocked_count=len(results.blocked),
             cuisine_unavailable=results.cuisine_unavailable,
-            cuisine_found_as_dish=results.cuisine_found_as_dish,
             excluded_by_your_profile=results.excluded_by_reason,
         )
 

@@ -243,3 +243,20 @@ async def test_describe_state_reads_an_empty_cart(session):
 
     said = await describe_state(session, user)
     assert "cart is still empty" in said
+
+
+@pytest.mark.asyncio
+async def test_a_restaurant_named_for_a_cuisine_is_not_that_cuisine(session):
+    """Delhi's "Biryani Express 93" sells pani puri and kathi rolls.
+
+    A dish-name fallback used to match it and offer that as the biryani the
+    user asked for. The catalogue now reports the gap honestly instead.
+    """
+    result = await search_restaurants(
+        session,
+        profile=Profile(diet="nonveg", allergens=frozenset(), city="Delhi"),
+        cuisine="Biryani",
+        limit=6,
+    )
+    assert result.cuisine_unavailable == "Biryani"
+    assert result.hits == []

@@ -144,13 +144,12 @@ async def main() -> int:
             gap.get("cuisine_unavailable") == "Biryani",
             f"cuisine_unavailable={gap.get('cuisine_unavailable')!r} count={gap.get('count')}",
         )
-        # ...and the dead end is retried as a dish search rather than handed
-        # back empty, which is where an agent gives up or answers something
-        # else entirely.
+        # ...and the note says what to do about it, because an empty list on
+        # its own is where an agent gives up or answers something else.
         record(
-            "the missing cuisine is retried by dish name",
-            not gap.get("cuisine_found_as_dish") or gap.get("count", 0) > 0,
-            f"found_as_dish={gap.get('cuisine_found_as_dish')} count={gap.get('count')}",
+            "the gap comes with guidance, not just an empty list",
+            "no dish is named that" in (gap.get("note") or "").lower(),
+            repr((gap.get("note") or "")[:70]),
         )
 
         covered = payload(await client.call_tool(
