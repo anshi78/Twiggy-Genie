@@ -214,15 +214,15 @@ async def describe_state(session: AsyncSession, user: User) -> str:
     view = await cart_service.build_view(session, user, cart)
     if not view.lines:
         return (
-            "Sorry, I lost the thread there. Your cart is still empty - tell me "
-            "what you are in the mood for and I will find something that fits."
+            "Your cart is still empty - tell me what you are in the mood for "
+            "and I will find something that fits."
         )
     lines = "\n".join(
         f"- {dish.name} x {item.quantity} - Rs {dish.price * item.quantity}"
         for item, dish in view.lines
     )
     return (
-        "Sorry, I lost the thread there. Here is where your order stands:\n\n"
+        "Here is where your order stands:\n\n"
         f"{lines}\n\n**Total: Rs {view.total}**, ETA about {view.eta_minutes} minutes.\n\n"
         "Shall I place it, or would you like to change something?"
     )

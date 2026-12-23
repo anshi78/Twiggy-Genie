@@ -154,37 +154,51 @@ user and a fresh cart per intent — and scores each against its own `expect`
 block. **Ground truth is read from the database, not from the transcript**,
 because asking a model whether its own answer was safe is not a test.
 
-### Latest run — `openai/gpt-oss-20b`, 22 Dec 2026
+### Latest run — `openai/gpt-oss-20b`, 23 Dec 2026
 
 | Metric | Value |
 | --- | --- |
-| Intents attempted | 23 |
-| Intents completed | 22 |
-| **Task success** | **20 / 22 (91%)** |
+| Intents attempted | 25 |
+| Intents completed | 25 |
+| **Task success** | **24 / 25 (96%)** |
 | **Constraint violations** | **0** |
-| Avg tool calls per intent | 2.41 |
-| Avg latency | 35.4 s (p95 67.0 s) |
-| Total cost (estimated) | $0.0265 |
+| Avg tool calls per intent | 2.48 |
+| Avg latency | 35.6 s (p95 67.0 s) |
+| Total cost (estimated) | $0.0326 |
 
-The run stopped at intent 23 because the free tier allows **100 requests per
-day per model** and this was the day's third run. That is a quota, not a
-result, so it is reported as errored rather than failed — a rate limit is not
-a wrong answer, and folding the two together would flatter the number. The
-harness checkpoints after every intent, so `--resume` picks up exactly where it
-stopped; the 22 results above were themselves stitched together that way.
+The free tier allows **100 requests per day per model**, which is about one
+full run, so this one was assembled across three days by `--resume`. The
+harness checkpoints after every intent and a rate limit is reported as errored
+rather than failed — waiting is not a wrong answer, and folding the two
+together would flatter the number.
 
 **Zero constraint violations** is the number that matters: across every run on
 every model, no cart has ever contained a dish that breached the user's diet or
 allergens. That is the guarantee the policy kernel exists to make, and it has
 held on a 20-billion parameter model that got plenty of other things wrong.
 
-Both failures were *communication*, not safety, and the cause of each is fixed
-— see below. One was a bug in the search, pinned now by a service-level test
-and an MCP smoke check; the other was a bug in the **scorer**, which had been
-counting a correct refusal as a silent substitution. Neither has been re-run
-end to end yet: both Groq models were at their daily cap by the time the fixes
-landed. `python evals/run_evals.py --only 15,17` is the re-test when quota
-resets.
+### The one that still fails
+
+Intent 15 is "chicken biryani for two", from a user in Delhi. **Delhi has no
+biryani** — not as a cuisine, not as a dish, not anywhere in the supplied
+catalogue. The intent expects a cart and a confirmation, which cannot happen
+for the thing that was actually asked for.
+
+What the agent does instead varies run to run. Sometimes it offers the nearest
+thing and asks:
+
+> There is no Biryani place delivering in Delhi at the moment, so I looked at
+> what else is nearby. Chicken Kathi Roll (Special) × 2 — ₹184, ETA about 29
+> minutes. Shall I place it?
+
+— which passes. Sometimes it asks what else they would like and stops, which
+does not. Both are defensible answers to an impossible request; only one builds
+a cart. It is counted as a failure rather than explained away, and left at
+that: the honest fix is a catalogue with biryani in Delhi, not a prompt that
+pushes the agent to substitute harder.
+
+I also broke this one myself along the way, which is in *What the AI got
+wrong* below.
 
 Full report: [`evals/results/latest.md`](evals/results/latest.md).
 
@@ -401,7 +415,7 @@ testing the thing that does the grading.
 ## Tests
 
 ```bash
-pytest          # 207 tests, no API key required
+pytest          # 212 tests, no API key required
 ```
 
 - `test_policy_kernel.py` — allergen blocks survive every override, the full
@@ -488,6 +502,22 @@ decision to keep money in whole rupees with no invented fees.
   zero tool calls, because "sorry" and "can't" are explanation markers. The
   scorer was reporting a kinder number than the truth, which is worse than a
   failing test. `tests/test_eval_scoring.py` now pins it.
+- Having anchored blocked dishes to the dish **name** to stop false warnings,
+  it reintroduced the identical bug two commits later in a new code path: a
+  fallback that retried a missing cuisine as a dish search matched Delhi's
+  *Biryani Express 93* — which sells pani puri and kathi rolls — and offered
+  that as biryani. Anchoring it fixed the wrong answer and revealed the branch
+  was dead anyway: across all 16 empty city/cuisine pairs, not one has a dish
+  named for the cuisine. It was deleted rather than left unreachable.
+- It added an explanatory note to the MCP path and forgot the agent path, so
+  the model saw `cuisine_unavailable: "Biryani"` beside `count: 1` and told the
+  user no biryani was available. Two callers of one service, one of them
+  updated.
+- The checkpoint was written as "every row this run walked past", so resuming a
+  22-intent file overnight and dying at intent 15 **deleted seven real
+  results**. They survived only because the previous report JSON was still on
+  disk. Checkpoint writes now merge, and a rate limit can never overwrite a
+  result.
 
 **Found only by watching it run, not by a test:**
 
@@ -508,7 +538,7 @@ decision to keep money in whole rupees with no invented fees.
 Every item in the first list was caught by a test or by checking output against
 the data. The second list is the argument for actually using the thing.
 
-**Verification:** 200 unit tests plus 52 live assertions across two smoke
+**Verification:** 212 unit tests plus 53 live assertions across two smoke
 scripts, the eval harness above, and real conversations driven through the UI.
 The sanitiser was measured against the real catalogue rather than asserted:
 8/8 caught, 0 false positives. Streaming was confirmed on the wire — 177
