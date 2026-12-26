@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -31,6 +32,29 @@ from .config import settings
 from .models import Base
 
 
+def _unwrap(url: str) -> str:
+    """Undo the ways a connection string arrives wrapped rather than bare.
+
+    Neon's dashboard offers the string inside a ready-to-run snippet --
+    `psql 'postgresql://...'` -- and that is the button people press, because
+    it is the one that looks like it gives you the whole command. Pasted into
+    an env file it yields a value SQLAlchemy cannot parse, and the resulting
+    `ArgumentError` names neither the variable nor the mistake.
+
+    Shell quoting and a duplicated `DATABASE_URL=` are the same class of
+    accident. All of it is cheap to undo and expensive to debug at 2am.
+    """
+    url = url.strip()
+    if url.lower().startswith("database_url="):
+        url = url[len("database_url=") :].strip()
+    if url.lower().startswith("psql "):
+        url = url[len("psql ") :].strip()
+    for quote in ("'", '"'):
+        if len(url) >= 2 and url.startswith(quote) and url.endswith(quote):
+            url = url[1:-1].strip()
+    return url
+
+
 def _normalise(url: str) -> str:
     """Accept the DSN shapes hosting providers actually hand out.
 
@@ -40,6 +64,8 @@ def _normalise(url: str) -> str:
     value can be pasted straight from the Neon console into Vercel without a
     footnote in the README that everyone skips.
     """
+    url = _unwrap(url)
+
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
     if url.startswith("postgresql://"):
@@ -70,7 +96,21 @@ def build_engine() -> AsyncEngine:
     else:
         kwargs["connect_args"] = {"check_same_thread": False}
 
-    return create_async_engine(url, **kwargs)
+    try:
+        return create_async_engine(url, **kwargs)
+    except ArgumentError as exc:
+        # The stock message is "Could not parse SQLAlchemy URL from given URL
+        # string", which names neither the setting nor the likely cause. Say
+        # both, without echoing a value that contains a password.
+        scheme = url.split(":", 1)[0] if ":" in url else ""
+        saw = f"it begins {scheme!r}" if scheme else "it has no scheme at all"
+        raise RuntimeError(
+            f"DATABASE_URL is not a connection string ({saw}, "
+            f"{len(url)} characters). Expected something starting "
+            "'postgresql://' or 'sqlite+aiosqlite:///'. If you copied from the "
+            "Neon dashboard, take the string itself rather than the psql "
+            "command, and leave off the surrounding quotes."
+        ) from exc
 
 
 engine: AsyncEngine = build_engine()
