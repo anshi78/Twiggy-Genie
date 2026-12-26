@@ -518,6 +518,12 @@ decision to keep money in whole rupees with no invented fees.
   results**. They survived only because the previous report JSON was still on
   disk. Checkpoint writes now merge, and a rate limit can never overwrite a
   result.
+- Its first serverless-startup fix created the `asyncio.Lock` lazily
+  (`if self._lock is None: self._lock = asyncio.Lock()`). Eight concurrent cold
+  requests each passed that check before any of them awaited, so each made its
+  own lock and all eight ran startup together — `StreamableHTTPSessionManager`
+  then raised "can only be called once per instance". The test written to prove
+  the fix worked is what found the fix was broken.
 
 **Found only by watching it run, not by a test:**
 

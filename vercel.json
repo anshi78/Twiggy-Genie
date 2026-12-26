@@ -5,9 +5,7 @@
   "framework": null,
   "functions": {
     "api/index.py": {
-      "runtime": "@vercel/python@4.3.0",
       "maxDuration": 300,
-      "memory": 1024,
       "includeFiles": "data/seed/**"
     }
   },

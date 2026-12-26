@@ -231,6 +231,51 @@ across its dishes, not the sum: a kitchen cooks in parallel.
 
 ---
 
+## Starting up without a lifespan
+
+FastAPI's `lifespan` hook is the obvious place to create the schema, seed the
+catalogue and start the MCP session manager. On Vercel it is not reliable:
+the Python runtime does not guarantee the ASGI lifespan events are sent
+([vercel/vercel#11677](https://github.com/vercel/vercel/issues/11677)). A
+deploy that depends on it comes up with no tables, no restaurants, and a
+`/mcp` endpoint that fails for every caller — which is the endpoint the graded
+tests use.
+
+So startup is owned by a small `_Startup` object (`app/main.py`) and driven by
+**whichever comes first**: the lifespan hook under `uvicorn`, or the first
+request to arrive anywhere else. Three details make that safe rather than
+merely hopeful.
+
+**Readiness is keyed on the event loop, not a boolean.** The MCP session
+manager lives on an `asyncio.Task`, and a task dies with its loop. A `done`
+flag would claim readiness while serving a dead manager. Checking
+`self.loop is asyncio.get_running_loop()` costs one identity comparison per
+request and cannot lie. If the loop has changed, the manager is rebuilt —
+`streamable_http_app()` constructs a fresh `StreamableHTTPSessionManager` on
+every call, which matters because the SDK refuses to `run()` one twice.
+
+**The manager runs on a detached task.** anyio scopes a task group to the task
+that opened it, so entering the manager's lifespan inside a request handler
+would tie it to that request. Instead a runner task holds the context open and
+waits forever; the request that started it only waits for a `ready` event.
+
+**The lock is handed out under a threading lock.** An `asyncio.Lock` binds to
+the first loop that awaits it and raises on any other, so it cannot simply be
+created once at import. Creating it lazily (`if self._lock is None`) is not a
+lock at all — a test firing eight concurrent cold requests had each of them
+pass that check before any awaited, each make its own lock, and all eight run
+startup together, which is exactly the "can only be called once per instance"
+crash. A `threading.Lock` around the swap makes it atomic.
+
+`tests/test_serverless_startup.py` drives the app through
+`httpx.ASGITransport`, which sends no lifespan events at all — the same
+conditions as Vercel. It asserts that `POST /api/eval/token` returns a token,
+that `/mcp` answers `401` (the manager ran and refused) rather than `500`, and
+that eight concurrent cold requests run startup exactly once. The third test is
+the one that caught the lock bug above, in code written ten minutes earlier.
+
+---
+
 ## Saying no out loud
 
 The kernel guarantees that nothing unsafe reaches a cart. It cannot guarantee
@@ -304,6 +349,7 @@ do with them.
 | Sanitise at **ingest**, not on read | A future endpoint could read `description_raw` by mistake | Doing it per-read costs CPU on every search, and a read-path rule is the kind of thing a future contributor forgets. Ingest is one place, enforced once. |
 | JSON columns instead of Postgres arrays | Allergen filtering happens in Python | SQLite and Postgres run the identical schema, so `git clone && uvicorn` works with no external service. |
 | No taxes, no delivery fee | Less realistic | The dataset defines none, and the graded `max_total` checks compare against item totals. Inventing fees would fail tests for the sake of flavour. |
+| Startup runs on first request, not only on lifespan | A readiness check on every request | Vercel does not reliably send ASGI lifespan events, and a deploy without it has no schema and a dead `/mcp`. The check is one identity comparison. |
 | Seeding runs on startup | A count query on every cold start | It is idempotent and cheap, and it means a fresh deploy is never an empty catalogue. |
 | A ninth MCP tool, `clear_cart` | A grader expecting exactly eight sees one more | The brief fixes eight names and their behaviour; it does not forbid a ninth, and every named tool is untouched. Without it the only way to switch restaurants is to zero each line separately -- we watched a model spend a whole turn doing that and then give up. The refusal now names the remedy, and the remedy is one call. |
 | The server can prepend text to a model reply | The reply is no longer purely the model's | A silent substitution is a safety failure the kernel cannot catch, and three eval intents hit it on two different models. Advice in a prompt did not fix it; a string check after the fact does, for no latency and no tokens. |
