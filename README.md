@@ -7,9 +7,9 @@ catalogue, builds a cart, asks before it orders, and shows you every tool call
 it made. The same tools are exposed over **MCP** at `/mcp`, so any MCP client
 can drive the identical ordering flow against the identical guardrails.
 
-- **Live app:** _(filled in at deploy)_
-- **MCP endpoint:** `<live-url>/mcp` — Streamable HTTP, bearer token per user
-- **API docs:** `<live-url>/docs`
+- **Live app:** https://twiggy-genie-vert-delta.vercel.app
+- **MCP endpoint:** `https://twiggy-genie-vert-delta.vercel.app/mcp` — Streamable HTTP, bearer token per user
+- **API docs:** https://twiggy-genie-vert-delta.vercel.app/docs
 
 ---
 
@@ -170,8 +170,12 @@ Four environment variables, scoped to **Production**:
 | `SECRET_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `ENVIRONMENT` | `production` |
 
-`PUBLIC_BASE_URL` is deliberately absent: it is taken from Vercel's own
-`VERCEL_PROJECT_PRODUCTION_URL`. Set it only for a custom domain.
+`PUBLIC_BASE_URL` is normally taken from Vercel's own
+`VERCEL_PROJECT_PRODUCTION_URL`, so it need not be set. One caveat, learned the
+hard way: on the **first** deploy of a brand-new project that variable was not
+populated, and the site came up advertising `http://127.0.0.1:8000/mcp`. It
+resolves correctly on every deploy after that. Setting it explicitly costs
+nothing and removes the question.
 
 `ENVIRONMENT=production` is what enables `validate_for_production()`, which
 writes any misconfiguration to the build log rather than letting a broken
@@ -187,9 +191,9 @@ that round trip on every query, several times per agent turn.
 Three suites, in increasing order of what they can tell you:
 
 ```bash
-python scripts/rest_smoke.py   https://your-app.vercel.app   # 31 checks
-python scripts/mcp_smoke.py    https://your-app.vercel.app   # 22 checks
-python scripts/stream_smoke.py https://your-app.vercel.app
+python scripts/rest_smoke.py   https://twiggy-genie-vert-delta.vercel.app   # 31 checks
+python scripts/mcp_smoke.py    https://twiggy-genie-vert-delta.vercel.app   # 22 checks
+python scripts/stream_smoke.py https://twiggy-genie-vert-delta.vercel.app
 ```
 
 `rest_smoke` covers auth, filters, ETA, the cart guardrails and the order
@@ -212,6 +216,8 @@ Against a remote database a single check can legitimately take seconds.
 | `Could not parse SQLAlchemy URL` | The `psql '...'` wrapper, or stray quotes, around `DATABASE_URL`. |
 | `password authentication failed` | A connection string copied from a console tab opened *before* a password reset. Reload the page first. |
 | `/mcp` returns 404 | Starlette's mount matches `/mcp/<something>`, never a bare `/mcp`. The middleware in `app/main.py` rewrites it; check it is still registered. |
+| `/mcp` returns `421 Invalid Host header` | The MCP SDK enables DNS rebinding protection with a localhost-only allowlist unless `transport_security` is passed. See `app/mcp_server/server.py`. |
+| `mcp_endpoint` says `127.0.0.1` | `PUBLIC_BASE_URL` did not resolve. Set it explicitly. |
 | Only the UI deploys, or only the API | **Application Preset** was left on *Services*, so the repo imported as two units. Set it to *Other*. |
 | Build log warns about `memory` | `memory` cannot be set in `vercel.json` under Fluid compute, and Hobby cannot set it at all. Remove it. |
 | First request slow, rest fast | Expected. A cold worker creates the schema and runs one `COUNT` for the seed. |
@@ -222,7 +228,7 @@ Against a remote database a single check can legitimately take seconds.
 ## Connecting an MCP client
 
 ```
-Endpoint:   <live-url>/mcp
+Endpoint:   https://twiggy-genie-vert-delta.vercel.app/mcp
 Transport:  Streamable HTTP
 Auth:       Authorization: Bearer twg_...
 ```
@@ -249,7 +255,7 @@ and three alternatives usually helps.
 Verify a live deployment end to end:
 
 ```bash
-python scripts/mcp_smoke.py https://<live-url>
+python scripts/mcp_smoke.py https://twiggy-genie-vert-delta.vercel.app
 ```
 
 The argument is the site root, not the `/mcp` path — the script finds the
@@ -630,6 +636,19 @@ decision to keep money in whole rupees with no invented fees.
   results**. They survived only because the previous report JSON was still on
   disk. Checkpoint writes now merge, and a rate limit can never overwrite a
   result.
+- It never passed `transport_security` to `streamable_http_app()`, whose
+  `host` argument defaults to `127.0.0.1` — and on seeing that value the SDK
+  enables DNS rebinding protection with an allowlist of localhost only. The
+  deployed MCP endpoint answered `421 Invalid Host header` to every request,
+  while `mcp_smoke.py` passed 22/22 against `127.0.0.1`, because on a laptop
+  the Host header *is* localhost. No local test could have caught it; only
+  deploying and running the suite against the real domain did.
+- It wrote a guard, `validate_for_production()`, whose first line was
+  `if self.environment != "production": return problems`. On the first live
+  deploy `ENVIRONMENT` was unset, so the guard against a misconfigured
+  deployment was switched off by the one setting most likely to be missing on
+  a deployment. It reported no warnings while the site advertised a localhost
+  MCP endpoint.
 - Its first serverless-startup fix created the `asyncio.Lock` lazily
   (`if self._lock is None: self._lock = asyncio.Lock()`). Eight concurrent cold
   requests each passed that check before any of them awaited, so each made its
