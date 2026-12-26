@@ -15,12 +15,15 @@ this server into an unsafe order.
 
 from __future__ import annotations
 
+import os
 import time
 from datetime import datetime, timezone
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
 from mcp.server import MCPServer
 from mcp.server.auth.settings import AuthSettings
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field
 from sqlalchemy import desc, select
 
@@ -800,6 +803,49 @@ async def cancel_order(
         )
 
 
+def _allowed_hosts() -> list[str]:
+    """Every Host header this deployment should answer to.
+
+    DNS rebinding protection is worth keeping: it is what stops a web page
+    from using a visitor's browser to reach a server it could not reach
+    itself. The SDK supports no wildcard beyond `host:*` for ports, so the
+    allowlist is built rather than guessed.
+
+    Vercel gives a deployment several names -- the stable production domain,
+    a per-deployment URL, and a per-branch URL -- and a preview deploy is
+    reached by one of the latter two. Each is included where the platform
+    exports it, so previews work without weakening production.
+    """
+    hosts = {"127.0.0.1", "localhost", "[::1]", "127.0.0.1:*", "localhost:*", "[::1]:*"}
+
+    configured = urlparse(settings.public_base_url).hostname
+    if configured:
+        hosts.update({configured, f"{configured}:*"})
+
+    for variable in (
+        "VERCEL_PROJECT_PRODUCTION_URL",
+        "VERCEL_URL",
+        "VERCEL_BRANCH_URL",
+    ):
+        value = os.getenv(variable, "").strip()
+        if value:
+            host = value.removeprefix("https://").removeprefix("http://").rstrip("/")
+            hosts.update({host, f"{host}:*"})
+
+    return sorted(hosts)
+
+
+def _transport_security() -> TransportSecuritySettings:
+    """Keep the protection, and tell it which names are ours."""
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=_allowed_hosts(),
+        # An absent Origin is allowed by the SDK, which covers every non-browser
+        # MCP client. Listing our own origin lets a browser-based one work too.
+        allowed_origins=[settings.public_base_url.rstrip("/")],
+    )
+
+
 def build_mcp_app(path: str = "/"):
     """Starlette app for the MCP endpoint, mounted by `app.main`.
 
@@ -814,9 +860,16 @@ def build_mcp_app(path: str = "/"):
     `json_response=True` makes tool results plain JSON rather than an SSE
     stream. Our tools are request/response with no partial output, so streaming
     buys nothing and costs compatibility with simpler clients.
+
+    `transport_security` must be passed explicitly. Left to the SDK, the
+    `host` argument defaults to "127.0.0.1", which auto-enables DNS rebinding
+    protection with an allowlist of localhost only -- so every request to a
+    real domain is answered `421 Invalid Host header`. That passes every local
+    test and fails the moment it is deployed. See `_transport_security`.
     """
     return server.streamable_http_app(
         streamable_http_path=path,
         stateless_http=True,
         json_response=True,
+        transport_security=_transport_security(),
     )
