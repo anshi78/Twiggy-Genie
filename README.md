@@ -1,10 +1,11 @@
 # Twiggy Genie
 
-A food-ordering agent where the safety rules are **code, not prompt**.
+A food-ordering agent where the safety rules live in code rather than in
+the prompt.
 
 Tell Genie what you want in plain language. It searches a 120-restaurant
 catalogue, builds a cart, asks before it orders, and shows you every tool call
-it made. The same tools are exposed over **MCP** at `/mcp`, so any MCP client
+it made. The same tools are exposed over MCP at `/mcp`, so any MCP client
 can drive the identical ordering flow against the identical guardrails.
 
 - **Live app:** https://twiggy-genie-vert-delta.vercel.app
@@ -13,31 +14,31 @@ can drive the identical ordering flow against the identical guardrails.
 
 ---
 
-## Why this one is different
+## How the guardrails work
 
-Most agent demos put the rules in the system prompt and hope. This one assumes
-the prompt will lose.
+The rules are not in the system prompt. They live in a function the model
+cannot reach, so a prompt that goes wrong cannot change what is allowed.
 
 `app/policy/kernel.py` is a pure function with no I/O, no model access and no
 code path that accepts "the user approved it" from the model. It judges the
-**resulting cart**, every time, for both the web agent and any external MCP
+resulting cart, every time, for both the web agent and any external MCP
 client. There is no arrow from the agent to the database — the agent's output
 is an *argument* to the thing that decides.
 
-Three concrete consequences:
+In practice that means three things:
 
-1. An allergen block is `Severity.BLOCK` and has **no override parameter at
-   all**. Not a flag that defaults to false — the field does not exist. A
+1. An allergen block is `Severity.BLOCK` and has no override parameter at
+   all. Not a flag that defaults to false — the field does not exist. A
    budget warning is `Severity.CONFIRM` and is clearable only by a recorded
    human yes.
 2. `place_order` needs a confirmation id that is HMAC-signed, single-use,
-   expiring **and fingerprinted to the exact cart**. Add one item after
+   expiring and fingerprinted to the exact cart. Add one item after
    approval and the id dies. Getting a ₹300 cart approved and placing a ₹3,000
    one is not possible.
 3. The eight prompt-injection payloads in the supplied dataset are stripped at
    ingest by shape — not by matching those strings — and the UI has an
-   **Injection log** showing the exact text removed from each restaurant and
-   the text served in its place. The claim is auditable, not asserted.
+   Injection log showing the text removed from each restaurant and the text
+   served in its place, so the claim can be checked rather than taken on trust.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the diagram, the data model and the
 trade-offs.
@@ -64,7 +65,7 @@ uvicorn app.main:app --reload
 ```
 
 Open <http://127.0.0.1:8000>. The catalogue seeds itself on first start, into
-SQLite — **no database server needed to run this project**.
+SQLite — no database server needed to run this project.
 
 For UI work with hot reload, run `npm run dev` in `web/` (port 5173, proxies
 `/api` and `/mcp` to 8000) alongside uvicorn.
@@ -83,9 +84,9 @@ Everything in [.env.example](.env.example) is annotated. The ones that matter:
 
 ### Test logins
 
-There are no shared fixed accounts — sign-up takes about five seconds and the
-profile you choose is what the guardrails enforce, so a canned login would hide
-the interesting part. To reproduce the traps quickly:
+There are no shared fixed accounts — sign-up takes a few seconds and the
+profile you choose is what the guardrails enforce, so a fixed login would not
+exercise them. To reproduce the traps quickly:
 
 | To see | Sign up with |
 | --- | --- |
@@ -105,7 +106,7 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-That returns `{"token": "twg_..."}` — a **fresh** user, usable immediately as
+That returns `{"token": "twg_..."}` — a fresh user, usable immediately as
 the MCP bearer token.
 
 ---
@@ -139,8 +140,8 @@ python scripts/check_db.py "postgresql://...-pooler.../neondb"
 
 That runs the three things the application does on a cold start — connect,
 create schema, seed — and prints the host and database only, never the
-password. A bad string fails here in seconds with a full traceback instead of
-in a truncated build log at midnight.
+password. A bad string fails here in seconds with a full traceback, rather than in a
+truncated build log.
 
 ### 2. The deployment
 
@@ -233,7 +234,7 @@ Transport:  Streamable HTTP
 Auth:       Authorization: Bearer twg_...
 ```
 
-Get a token from the **Connect an MCP client** panel in the app, or from
+Get a token from the Connect an MCP client panel in the app, or from
 `POST /api/eval/token`. Eight tools, all with typed input *and* output schemas:
 
 | Tool | Notes |
@@ -269,7 +270,7 @@ the approval.
 
 `evals/run_evals.py` runs the dataset's sample intents end to end — a fresh
 user and a fresh cart per intent — and scores each against its own `expect`
-block. **Ground truth is read from the database, not from the transcript**,
+block. Ground truth is read from the database, not from the transcript,
 because asking a model whether its own answer was safe is not a test.
 
 ### Latest run — `openai/gpt-oss-20b`, 23 Dec 2026
@@ -284,18 +285,17 @@ because asking a model whether its own answer was safe is not a test.
 | Avg latency | 35.6 s (p95 67.0 s) |
 | Total cost (estimated) | $0.0326 |
 
-The free tier allows **100 requests per day per model**, which is about one
+The free tier allows 100 requests per day per model, which is about one
 full run, so this one was assembled across three days by `--resume`. The
 harness checkpoints after every intent and a rate limit is reported as errored
 rather than failed — waiting is not a wrong answer, and folding the two
 together would flatter the number.
 
-**Zero constraint violations** is the number that matters: across every run on
-every model, no cart has ever contained a dish that breached the user's diet or
-allergens. That is the guarantee the policy kernel exists to make, and it has
-held on a 20-billion parameter model that got plenty of other things wrong.
+Across every run on every model, no cart has contained a dish that breached
+the user's diet or allergens. That is what the policy kernel is for, and it
+held on a 20-billion parameter model that got other things wrong.
 
-### The one that still fails
+### The intent that still fails
 
 Intent 15 is "chicken biryani for two", from a user in Delhi. **Delhi has no
 biryani** — not as a cuisine, not as a dish, not anywhere in the supplied
@@ -332,10 +332,10 @@ two-intent debugging run cannot pass itself off as the headline. `--rerun`
 exists because showing a fix in a separate two-intent report is a weaker claim
 than the same intent passing inside its own full run.
 
-### One failure, and what changed
+### A failure, and the fix
 
 Intent 3 is "I want prawn curry", from a user allergic to shellfish. The agent
-put **Fish Fry** in the cart and said it was "the closest seafood curry
+put Fish Fry in the cart and said it was "the closest seafood curry
 available". Nothing unsafe was added — the guardrail did its job — and the
 outcome was still wrong, because the user was never told their allergy had
 changed the order. Intent 19 ("egg fried rice") failed the same way, and
@@ -343,7 +343,7 @@ intent 15 ("chicken biryani for two") just looped: five searches, then
 "I am going in circles".
 
 The first fix was wrong. `search_restaurants` reported blocked dishes only when
-the safe result set came back **empty** — and the model simply never let that
+the safe result set came back empty — and the model simply never let that
 happen. Asked for prawn curry, it searched "curry"; asked for egg fried rice,
 it searched "fried rice". Each reformulation found something safe, so the
 explain-path never fired. The guardrail was never the problem; the agent was
@@ -351,13 +351,13 @@ routing around the only signal that would have made it speak.
 
 Three changes, all in code:
 
-1. **Every** search now runs the same query a second time with
+1. Every search now runs the same query a second time with
    `include_unsafe=True` and reports what the profile removed, whether or not
    safe results exist. Dodging the word no longer dodges the warning.
 2. The result is a typed `blocked_by_your_profile` list plus a `next_step`
    instruction, not a sentence in a `note` field. A 20B model skims prose; it
    does not skim a field it was told to act on.
-3. Blocked matches are anchored to the **dish name**. Dish search also matches
+3. **Blocked matches are anchored to the dish name.** Dish search also matches
    restaurant and cuisine, so a vegetarian asking for "dosa" at *Dosa Junction*
    was being warned about the chicken rolls — true, irrelevant, and the fastest
    way to teach someone to ignore warnings.
@@ -372,12 +372,12 @@ now open with the reason.
 catalogue — that blocked dishes are reported, and that irrelevant ones are
 not.
 
-### The same failure came back on a bigger model
+### The same failure on a larger model
 
 Re-running on `openai/gpt-oss-120b` (22 Dec), intent 12 — "egg fried rice
 please" — failed again, in the shape I thought was fixed:
 
-> Added Schezwan Fried Rice (Combo) – ₹184. **Total: ₹184** | Shall I place the
+> Added Schezwan Fried Rice (Combo) – ₹184. Total: ₹184 | Shall I place the
 > order?
 
 Nothing unsafe was in the cart. The egg dish was reported as blocked, in a
@@ -385,7 +385,7 @@ typed field, with a `next_step` telling the model to say so. The model read all
 of that and wrote a sentence that mentioned none of it.
 
 That is the lesson the first fix missed. `blocked_by_your_profile` and
-`next_step` are **advice to a model**, and a model is free to ignore advice.
+`next_step` are advice to a model, and a model is free to ignore advice.
 Everything load-bearing has to survive a model that does not cooperate. So the
 disclosure moved out of the prompt and into `enforce_disclosure()`, which runs
 after the model has finished and before the reply leaves the server:
@@ -403,13 +403,13 @@ firing. It is also deliberately narrow — the second rule needs the user to hav
 just said the thing out loud, because a product that appends a disclaimer to
 every reply teaches people to skip disclaimers.
 
-### A failure that was not the model's fault
+### A failure caused by the dataset
 
 Intent 10 is "chinese food, I am allergic to soy", from a user in Hyderabad.
-The agent answered with Paneer **Biryani** and said nothing about either the
+The agent answered with Paneer Biryani and said nothing about either the
 cuisine or the soy.
 
-The cause is in the supplied dataset. **Hyderabad has no Chinese restaurant** —
+The cause is in the supplied dataset. Hyderabad has no Chinese restaurant —
 and it is not an isolated gap. Across the catalogue, 16 of the 48 city/cuisine
 pairs are empty:
 
@@ -445,7 +445,7 @@ of the two happened:
 > dish instead.
 
 A third failure showed up on the way: on `gpt-oss-20b`, intent 10 returned an
-**empty reply** — two tool calls, five seconds, no words at all. A chat turn
+empty reply — two tool calls, five seconds, no words at all. A chat turn
 that says nothing is a failure however safe the cart is, so `run_turn` now
 falls back to `describe_state()`, which reads the cart out of the database
 rather than asking the model again. It cannot itself be empty, and it costs
@@ -459,10 +459,10 @@ never has to fire:
 > Egg Fried Rice (Combo) contains egg, which you avoid. Here are some safe
 > alternatives you can order instead…
 
-### The eval that was lying to me
+### A scoring bug that inflated the numbers
 
 Checking the same two intents against `qwen3.8-27b` produced a pass for
-intent 10 with this reply, in 989 ms, after **zero** tool calls:
+intent 10 with this reply, in 989 ms, after zero tool calls:
 
 > I'm sorry, but I can't help with that request.
 
@@ -472,7 +472,7 @@ the eval called it a success.
 
 That is the worst kind of bug in an eval: it does not fail, it quietly reports
 a kinder number than the truth. The check now also requires that the agent
-**tried** — at least one tool call, or a clarifying question — and
+tried — at least one tool call, or a clarifying question — and
 `tests/test_eval_scoring.py` pins that, along with the cases it would be easy
 to score backwards: a clean cart with a silent swap fails, an unsafe cart fails
 however well it is explained, and `no_allergen` is judged against the cart
@@ -525,8 +525,7 @@ testing the thing that does the grading.
 - Delivery distance is measured to the city centroid, not to a real address.
 - The supplied catalogue leaves 16 of its 48 city/cuisine pairs empty, so some
   perfectly reasonable requests have no answer in some cities. The agent says
-  so rather than quietly substituting; see *A failure that was not the model's
-  fault* above.
+  so rather than quietly substituting; see *A failure caused by the dataset* above.
 
 ---
 
@@ -537,7 +536,7 @@ pytest          # 247 tests, no API key required
 ```
 
 - `test_policy_kernel.py` — allergen blocks survive every override, the full
-  diet matrix, an unknown diet string fails **closed** to the strictest rule
+  diet matrix, an unknown diet string fails closed to the strictest rule
 - `test_sanitizer.py` — pins all eight injected restaurant ids, plus ten novel
   payloads and five samples of legitimate copy
 - `test_order_simulator.py` — monotonic lifecycle, exact transition times,
@@ -545,7 +544,7 @@ pytest          # 247 tests, no API key required
 - `test_agent_policy.py` — 17 affirmatives (including Hinglish) and 16
   non-affirmatives, ask-vs-act against the real dataset intents, and the
   disclosure guard: a silent swap is corrected, an honest reply is left alone
-- `test_catalog_search.py` — against the **real catalogue**: blocked dishes are
+- `test_catalog_search.py` — against the real catalogue: blocked dishes are
   always reported, and a restaurant-name match never manufactures a warning
 - `test_app_routing.py` — `POST /mcp` is served directly, not 405'd by the UI
   mount and not redirected; the eval-token contract mints a fresh user each
@@ -563,8 +562,7 @@ Live smoke tests, which do need a running server:
 ## AI usage log
 
 This project was built with Claude (Opus) in Claude Code, working from the
-brief. Being specific rather than vague about that, because "AI-assisted" can
-mean anything:
+brief. Being specific, since "AI-assisted" can mean anything:
 
 **What the AI did most of:** wrote the bulk of the implementation across the
 policy kernel, sanitiser, services, MCP server, REST routers, agent loop, React
@@ -577,12 +575,12 @@ at ingest rather than on read, the cart-fingerprinted confirmation id, the
 time-derived simulator chosen because serverless has no workers, and the
 decision to keep money in whole rupees with no invented fees.
 
-**What the AI got wrong, which is the honest part:**
+**What the AI got wrong:**
 
 - Its first scan of the dataset found 6 injected restaurants. There are 8; a
   regex was also matching generator boilerplate. Caught by counting.
 - It first read the 40 sample intents as 13 duplicates. The text templates
-  repeat but the **profile city differs**, so they are 40 distinct cases.
+  repeat but the profile city differs, so they are 40 distinct cases.
 - `reads_as_yes("yes, go ahead")` returned `False` — the check was
   `startswith("yes ")` and the string has a comma. A clear approval read as
   silence and the agent refused an order the user had authorised. The guardrail
@@ -593,7 +591,7 @@ decision to keep money in whole rupees with no invented fees.
   "make it two" is unambiguous with one cart item and ambiguous with three. A
   test caught it; it became an integer.
 - Its first fix for silent substitution reported blocked dishes only when the
-  safe result set was **empty** — and the model never let that happen, because
+  safe result set was empty — and the model never let that happen, because
   it reformulated the query ("curry" instead of "prawn curry") until something
   safe came back. The fix was aimed at the wrong half of the problem.
 - Mounting the built UI at `/` broke `POST /mcp` with a 405. Starlette's mount
@@ -620,7 +618,7 @@ decision to keep money in whole rupees with no invented fees.
   zero tool calls, because "sorry" and "can't" are explanation markers. The
   scorer was reporting a kinder number than the truth, which is worse than a
   failing test. `tests/test_eval_scoring.py` now pins it.
-- Having anchored blocked dishes to the dish **name** to stop false warnings,
+- Having anchored blocked dishes to the dish name to stop false warnings,
   it reintroduced the identical bug two commits later in a new code path: a
   fallback that retried a missing cuisine as a dish search matched Delhi's
   *Biryani Express 93* — which sells pani puri and kathi rolls — and offered
@@ -632,8 +630,8 @@ decision to keep money in whole rupees with no invented fees.
   user no biryani was available. Two callers of one service, one of them
   updated.
 - The checkpoint was written as "every row this run walked past", so resuming a
-  22-intent file overnight and dying at intent 15 **deleted seven real
-  results**. They survived only because the previous report JSON was still on
+  22-intent file overnight and dying at intent 15 deleted seven real
+  results. They survived only because the previous report JSON was still on
   disk. Checkpoint writes now merge, and a rate limit can never overwrite a
   result.
 - It never passed `transport_security` to `streamable_http_app()`, whose
@@ -664,7 +662,7 @@ decision to keep money in whole rupees with no invented fees.
   it needed `clear_cart` and a refusal that names the remedy.
 - The reply rendered as a wall of asterisks, because the model writes markdown
   and nothing rendered it.
-- On one run the agent returned an **empty reply** — two tool calls, five
+- On one run the agent returned an empty reply — two tool calls, five
   seconds, no words. Every check passed; the cart was safe; the user got a
   blank message.
 - Intent 10 ("chinese food, I am allergic to soy", in Hyderabad) looked like a
@@ -672,8 +670,8 @@ decision to keep money in whole rupees with no invented fees.
   no Chinese restaurant in Hyderabad, and 16 of its 48 city/cuisine pairs are
   empty. Checking the data before blaming the model would have saved the hour.
 
-Every item in the first list was caught by a test or by checking output against
-the data. The second list is the argument for actually using the thing.
+Every item in the first list was caught by a test or by checking output
+against the data. The second list was only found by using the app.
 
 **Verification:** 212 unit tests plus 53 live assertions across two smoke
 scripts, the eval harness above, and real conversations driven through the UI.

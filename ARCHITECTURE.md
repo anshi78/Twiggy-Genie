@@ -1,22 +1,21 @@
 # Architecture
 
-## The one idea
+## The core decision
 
-Everything here follows from a single decision: **the model is a user, not an
-administrator.**
+Everything here follows from one decision: the model is treated as a user,
+not an administrator.
 
 Genie can call tools. It cannot decide what the tools permit. Diet, allergens,
 budget, restaurant opening hours and the order-confirmation handshake are
 evaluated by a pure function in `app/policy/kernel.py` that never sees the
 conversation, never sees the prompt, and has no code path that accepts "the
-user said it was fine" from the model. A jailbreak that completely owns the
-model's output still cannot put a peanut in an allergic user's cart, because
-the model's output is an *argument* to the thing that decides, not the decision
-itself.
+user said it was fine" from the model. If a jailbreak controlled the model's
+output completely, it still could not put a peanut in an allergic user's cart:
+that output is an argument to the function that decides, not the decision.
 
-That is also why the same guardrails hold for the MCP server, which organizers
-will drive with *their own* agent. There is no "Genie path" and "MCP path".
-Both call the same service layer.
+The same guardrails therefore hold for the MCP server, which is driven by
+someone else's agent. There is no separate Genie path and MCP path; both call
+the same service layer.
 
 ```mermaid
 flowchart TB
@@ -75,7 +74,7 @@ Ten tables. The ones that carry a design decision rather than just data:
 | `injection_events` | One row per removed sentence, with the text and the rule that matched. This is what the Injection log in the UI reads. |
 | `tool_call_logs` | Per-call record for the eval harness and for debugging a bad turn after the fact. |
 
-Allergens and line items are stored as **JSON columns, not Postgres arrays**,
+Allergens and line items are stored as JSON columns, not Postgres arrays,
 so the identical schema runs on SQLite locally and Postgres in production. The
 cost is that allergen containment is filtered in Python rather than in SQL;
 with 3,000 dishes that is not a real cost, and "clone and run with no external
@@ -86,8 +85,8 @@ service" was worth more.
 ## The confirmation handshake
 
 The brief asks that `place_order` never succeed without a confirmation id from
-`preview_order`. A string the model has to remember and hand back is not enough:
-the model generates strings for a living.
+`preview_order`. A string the model has to remember and hand back is not enough, since the
+model can produce any string it likes.
 
 `cnf_<nonce>_<hmac>` has four properties, each one closing a specific attack:
 
@@ -105,11 +104,11 @@ the model generates strings for a living.
    agent could get a ₹300 cart approved and then place a ₹3,000 one with the
    same id.
 
-Ownership is checked **before** state, so one user probing another user's
+Ownership is checked before state, so one user probing another user's
 confirmation ids gets "not found" rather than "already used" — the error
 message is not an oracle.
 
-The kernel also runs **again at placement**, because the restaurant may have
+The kernel also runs again at placement, because the restaurant may have
 closed between preview and order.
 
 ---
@@ -161,7 +160,7 @@ So it is enforced in `app/agent/genie.py` and `app/agent/ambiguity.py`:
   `should_allow_question()` counts how many constraints the message carries
   (diet, cuisine, price, time, spice, any digit). Two or more constraints means
   there is enough to act on.
-- References like "make it two" are resolved against **cart size**, not
+- References like "make it two" are resolved against cart size, not
   guessed: 0 items means there is no referent, so ask; 1 item is unambiguous,
   so act; 2 or more is genuinely ambiguous, so ask which.
 
@@ -171,14 +170,14 @@ three.
 
 ---
 
-## Streaming, and what is not streamed
+## Streaming
 
 The agent loop forwards model text the moment it arrives, as `text_delta`
 events over SSE. A turn here routinely runs fifteen to thirty seconds across
 five or six tool calls, and a user watching a spinner for that long cannot tell
 a working agent from a hung one.
 
-**Tool calls are not streamed the same way.** Their fragments are accumulated
+Tool calls are not streamed the same way. Their fragments are accumulated
 and handed over only once complete, because a half-parsed function call is not
 something to act on. The only safe reading of a partial tool call is to wait.
 
@@ -210,7 +209,7 @@ clickable link to anywhere.
 
 ## Order lifecycle without a worker
 
-Status is a **pure function of elapsed time**:
+Status is a pure function of elapsed time:
 
 ```
 PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED
@@ -226,7 +225,7 @@ connection loses nothing — the next read recomputes the same answer.
 
 ETA is `prep_minutes + travel_minutes`, where travel is haversine distance from
 the restaurant to the city centroid × 1.3 for road winding, at 22 km/h, plus a
-4-minute dispatch buffer, rounded **up**. A cart's prep time is the **maximum**
+4-minute dispatch buffer, rounded up. A cart's prep time is the maximum
 across its dishes, not the sum: a kitchen cooks in parallel.
 
 ---
@@ -242,11 +241,11 @@ deploy that depends on it comes up with no tables, no restaurants, and a
 tests use.
 
 So startup is owned by a small `_Startup` object (`app/main.py`) and driven by
-**whichever comes first**: the lifespan hook under `uvicorn`, or the first
+whichever comes first: the lifespan hook under `uvicorn`, or the first
 request to arrive anywhere else. Three details make that safe rather than
 merely hopeful.
 
-**Readiness is keyed on the event loop, not a boolean.** The MCP session
+Readiness is keyed on the event loop, not a boolean. The MCP session
 manager lives on an `asyncio.Task`, and a task dies with its loop. A `done`
 flag would claim readiness while serving a dead manager. Checking
 `self.loop is asyncio.get_running_loop()` costs one identity comparison per
@@ -254,12 +253,12 @@ request and cannot lie. If the loop has changed, the manager is rebuilt —
 `streamable_http_app()` constructs a fresh `StreamableHTTPSessionManager` on
 every call, which matters because the SDK refuses to `run()` one twice.
 
-**The manager runs on a detached task.** anyio scopes a task group to the task
+The manager runs on a detached task. anyio scopes a task group to the task
 that opened it, so entering the manager's lifespan inside a request handler
 would tie it to that request. Instead a runner task holds the context open and
 waits forever; the request that started it only waits for a `ready` event.
 
-**The lock is handed out under a threading lock.** An `asyncio.Lock` binds to
+The lock is handed out under a threading lock. An `asyncio.Lock` binds to
 the first loop that awaits it and raises on any other, so it cannot simply be
 created once at import. Creating it lazily (`if self._lock is None`) is not a
 lock at all — a test firing eight concurrent cold requests had each of them
@@ -271,12 +270,11 @@ crash. A `threading.Lock` around the swap makes it atomic.
 `httpx.ASGITransport`, which sends no lifespan events at all — the same
 conditions as Vercel. It asserts that `POST /api/eval/token` returns a token,
 that `/mcp` answers `401` (the manager ran and refused) rather than `500`, and
-that eight concurrent cold requests run startup exactly once. The third test is
-the one that caught the lock bug above, in code written ten minutes earlier.
+that eight concurrent cold requests run startup exactly once. The third test is the one that caught the lock bug described above.
 
 ---
 
-## Saying no out loud
+## Telling the user what was left out
 
 The kernel guarantees that nothing unsafe reaches a cart. It cannot guarantee
 that the user is *told*, and those are different failures.
@@ -311,10 +309,10 @@ It is a string check over the finished reply, in three ordered cases:
    Biryani restaurant and sells plenty of biryani, and the sentence says which
    of the two happened. Handing back an empty list is where an agent either
    gives up or quietly answers a different question; both were observed.
-2. **A dish was refused by name** and the reply mentions neither the dish nor
+2. A dish was refused by name and the reply mentions neither the dish nor
    the allergen behind it. The server states the refusal ahead of the model's
    text.
-3. **The user raised a constraint in that message** and the answer sails past
+3. The user raised a constraint in that message and the answer sails past
    it. The server appends how many dishes were filtered and why.
 
 Three properties made it worth doing this way:
@@ -338,7 +336,7 @@ do with them.
 
 ---
 
-## Trade-offs, stated plainly
+## Trade-offs
 
 | Decision | Cost | Why anyway |
 | --- | --- | --- |
@@ -357,10 +355,10 @@ do with them.
 
 ---
 
-## What is deliberately not here
+## Out of scope
 
-- **No payment flow.** Out of scope, and faking one would be the dishonest kind
-  of demo.
+- **No payment flow.** Out of scope, and a fake one would misrepresent what
+  the system does.
 - **No restaurant-side app.** The lifecycle simulator stands in for it.
 - **No vector search.** With 3,000 dishes and a closed cuisine set, SQL filters
   plus the model's own query construction beat embeddings on both latency and
