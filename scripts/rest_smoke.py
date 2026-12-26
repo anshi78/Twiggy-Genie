@@ -9,6 +9,7 @@ Run:  python scripts/rest_smoke.py [base_url]
 
 from __future__ import annotations
 
+import os
 import sys
 
 # The Windows console defaults to cp1252, which cannot encode the rupee sign
@@ -26,6 +27,11 @@ import uuid
 import httpx
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
+
+# Generous by default, and overridable: against a remote Postgres the
+# engine uses NullPool, so every request pays a fresh TLS handshake and a
+# single check can take seconds without anything being wrong.
+TIMEOUT = float(os.environ.get("SMOKE_TIMEOUT", "120"))
 results: list[tuple[bool, str, str]] = []
 
 
@@ -36,7 +42,7 @@ def record(name: str, ok: bool, detail: str = "") -> None:
 
 def main() -> int:
     print(f"Twiggy REST smoke test against {BASE}\n")
-    http = httpx.Client(base_url=BASE, timeout=30)
+    http = httpx.Client(base_url=BASE, timeout=TIMEOUT)
 
     # ------------------------------------------------------------- signup
     print("1. Auth and profile")

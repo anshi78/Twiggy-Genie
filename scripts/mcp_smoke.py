@@ -16,6 +16,7 @@ Run:  python scripts/mcp_smoke.py [base_url]
 
 from __future__ import annotations
 
+import os
 import sys
 
 # The Windows console defaults to cp1252, which cannot encode the rupee sign
@@ -33,6 +34,10 @@ import httpx2
 from mcp.client import Client
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
+
+# See scripts/rest_smoke.py: a remote Postgres makes a single check slow
+# without anything being wrong, because NullPool reconnects per request.
+TIMEOUT = float(os.environ.get("SMOKE_TIMEOUT", "120"))
 
 PASS, FAIL = "PASS", "FAIL"
 results: list[tuple[str, str, str]] = []
@@ -67,7 +72,7 @@ def payload(result) -> dict:
 
 
 async def mint_token() -> str:
-    async with httpx2.AsyncClient(timeout=30) as http:
+    async with httpx2.AsyncClient(timeout=TIMEOUT) as http:
         response = await http.post(
             f"{BASE}/api/eval/token",
             json={
