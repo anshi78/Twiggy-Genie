@@ -113,11 +113,31 @@ class Settings(BaseSettings):
     def effective_secret(self) -> str:
         return self.secret_key or _EPHEMERAL_SECRET
 
+    @property
+    def on_a_hosting_platform(self) -> bool:
+        """True when a deployment platform is running this, not a laptop.
+
+        Vercel sets VERCEL=1 in both build and runtime environments.
+        """
+        return bool(os.getenv("VERCEL"))
+
     def validate_for_production(self) -> list[str]:
         """Return the reasons this config is unsafe to deploy, if any."""
         problems: list[str] = []
         if self.environment != "production":
-            return problems
+            if not self.on_a_hosting_platform:
+                # A laptop is not a deployment; localhost is the right answer
+                # for every check below.
+                return problems
+            # The failure this exists for: a real deployment where ENVIRONMENT
+            # was never set. Everything below would have been skipped, so the
+            # one guard that reports a broken deploy is switched off by the
+            # very setting most likely to be forgotten. Report, then carry on
+            # and run the rest anyway.
+            problems.append(
+                "ENVIRONMENT is not 'production' but this is running on a "
+                "hosting platform. The checks below were nearly skipped."
+            )
         if not self.secret_key:
             problems.append(
                 "SECRET_KEY is unset. On serverless, each cold start would mint a "

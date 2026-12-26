@@ -19,6 +19,7 @@ been entered. We therefore drive the MCP lifespan explicitly from ours.
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 
 from contextlib import asynccontextmanager
@@ -241,6 +242,21 @@ async def health() -> JSONResponse:
             "mcp_endpoint": settings.public_base_url.rstrip("/") + "/mcp",
             "environment": settings.environment,
             "config_warnings": settings.validate_for_production(),
+            # Names only, never values. Which platform variables reached the
+            # process is the first thing worth knowing when a deployment picks
+            # up some settings and not others, and it cannot be inferred from
+            # the outside.
+            "platform_vars_seen": sorted(
+                name
+                for name in (
+                    "VERCEL",
+                    "VERCEL_ENV",
+                    "VERCEL_REGION",
+                    "VERCEL_URL",
+                    "VERCEL_PROJECT_PRODUCTION_URL",
+                )
+                if os.getenv(name)
+            ),
         }
     )
 

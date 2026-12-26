@@ -111,3 +111,47 @@ class TestProductionValidation:
             monkeypatch, environment="local", public_base_url="http://127.0.0.1:8000"
         )
         assert settings.validate_for_production() == []
+
+
+class TestTheGuardThatStayedSilent:
+    """A deployment where ENVIRONMENT was never set.
+
+    This happened. The live site reported `environment: local` and
+    `config_warnings: []` while advertising a localhost MCP endpoint -- the
+    one check that would have said so was disabled by the same omission.
+    """
+
+    def deployed(self, monkeypatch, **overrides) -> Settings:
+        monkeypatch.setenv("VERCEL", "1")
+        defaults = dict(
+            environment="local",
+            secret_key="",
+            database_url="sqlite+aiosqlite:///./twiggy.db",
+            public_base_url="http://127.0.0.1:8000",
+        )
+        defaults.update(overrides)
+        return build(monkeypatch, **defaults)
+
+    def test_a_platform_deploy_is_checked_even_when_not_marked_production(
+        self, monkeypatch
+    ):
+        problems = self.deployed(monkeypatch).validate_for_production()
+        assert any("ENVIRONMENT is not 'production'" in p for p in problems)
+
+    def test_the_other_checks_still_run_rather_than_stopping_there(self, monkeypatch):
+        """Reporting only the first problem would cost another deploy cycle."""
+        problems = self.deployed(monkeypatch).validate_for_production()
+        assert any("SECRET_KEY" in p for p in problems)
+        assert any("SQLite" in p for p in problems)
+        assert any("PUBLIC_BASE_URL" in p for p in problems)
+
+    def test_a_laptop_is_still_left_alone(self, monkeypatch):
+        monkeypatch.delenv("VERCEL", raising=False)
+        settings = build(
+            monkeypatch,
+            environment="local",
+            secret_key="",
+            database_url="sqlite+aiosqlite:///./twiggy.db",
+            public_base_url="http://127.0.0.1:8000",
+        )
+        assert settings.validate_for_production() == []
