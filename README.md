@@ -75,9 +75,10 @@ Everything in [.env.example](.env.example) is annotated. The ones that matter:
 
 | Variable | Needed | Notes |
 | --- | --- | --- |
-| `GROQ_API_KEY` | yes, for chat | Free at [console.groq.com](https://console.groq.com). The REST API, MCP server and all 173 tests run without it. |
+| `GROQ_API_KEY` | yes, for chat | Free at [console.groq.com](https://console.groq.com). The REST API, MCP server and all 247 tests run without it. |
 | `SECRET_KEY` | in production | Signs session JWTs and confirmation ids. Blank locally generates a per-process key; on serverless that invalidates every token on each cold start. |
 | `DATABASE_URL` | in production | Paste the Neon string as-is; `app/db.py` rewrites the driver and strips libpq-only params. Prefer the **pooled** endpoint. |
+| `PUBLIC_BASE_URL` | in production | The origin this deployment answers on. Returned as `mcp_endpoint` by `POST /api/eval/token`, so it is where an evaluator's MCP client connects. On Vercel it is taken from `VERCEL_PROJECT_PRODUCTION_URL` automatically; set it only for a custom domain. |
 | `SIMULATION_SECONDS_PER_MINUTE` | no | `1.0` makes a 45-minute delivery complete in 45 seconds so the lifecycle is watchable. `60` is real time. |
 
 ### Test logins
@@ -415,7 +416,7 @@ testing the thing that does the grading.
 ## Tests
 
 ```bash
-pytest          # 212 tests, no API key required
+pytest          # 247 tests, no API key required
 ```
 
 - `test_policy_kernel.py` — allergen blocks survive every override, the full
@@ -568,6 +569,6 @@ app/
 web/src/         App, Chat, ToolTrace, Cart, Orders, Security, Auth
 evals/           run_evals.py, scoring.py, results/
 scripts/         mcp_smoke, rest_smoke, agent_smoke, check_models
-tests/           173 tests
+tests/           247 tests
 data/seed/       the supplied dataset
 ```

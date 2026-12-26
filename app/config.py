@@ -7,10 +7,12 @@ change. See `.env.example` for the full list.
 
 from __future__ import annotations
 
+import os
 import secrets
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +24,15 @@ class Settings(BaseSettings):
     # ---------------------------------------------------------------- core
     app_name: str = "Twiggy Genie"
     environment: Literal["local", "production"] = "local"
+
+    #: The origin this deployment is reachable at. Not cosmetic: it is the
+    #: `mcp_endpoint` handed back by POST /api/eval/token, the `resource` in the
+    #: OAuth token metadata, and the server's advertised `website_url`. Left at
+    #: the local default in production, the graded eval endpoint would politely
+    #: tell a grader's MCP client to connect to its own machine.
+    #:
+    #: `_adopt_platform_url` below fills it in from the platform where it can,
+    #: so the common deploy does not depend on remembering it.
     public_base_url: str = "http://127.0.0.1:8000"
 
     #: Signs JWTs and confirmation ids. Generated per-process if unset, which is
@@ -73,6 +84,27 @@ class Settings(BaseSettings):
     seed_on_startup: bool = True
     cors_origins: str = "*"
 
+    @model_validator(mode="after")
+    def _adopt_platform_url(self) -> "Settings":
+        """Take the deployment URL from the host when nobody supplied one.
+
+        Vercel exports `VERCEL_PROJECT_PRODUCTION_URL` (the stable production
+        domain, no scheme) into every function. Preferring it to the per-deploy
+        `VERCEL_URL` matters because tokens issued today name this origin and
+        must still resolve in a month -- the per-deploy URL changes on every
+        push, so a token minted against it would point at a stale deployment.
+
+        An explicit PUBLIC_BASE_URL always wins: a custom domain is exactly the
+        case where the platform's own guess is wrong.
+        """
+        if "public_base_url" in self.model_fields_set:
+            return self
+
+        host = os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "").strip()
+        if host:
+            self.public_base_url = "https://" + host.removeprefix("https://").rstrip("/")
+        return self
+
     @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
@@ -95,6 +127,12 @@ class Settings(BaseSettings):
             problems.append(
                 "DATABASE_URL still points at SQLite. Serverless filesystems are "
                 "ephemeral, so orders would vanish between requests."
+            )
+        if "127.0.0.1" in self.public_base_url or "localhost" in self.public_base_url:
+            problems.append(
+                "PUBLIC_BASE_URL still points at localhost. It is returned as "
+                "`mcp_endpoint` by POST /api/eval/token, so an evaluator would be "
+                "told to connect its MCP client to its own machine."
             )
         if self.llm_provider == "groq" and not self.groq_api_key:
             problems.append("LLM_PROVIDER is groq but GROQ_API_KEY is empty.")
