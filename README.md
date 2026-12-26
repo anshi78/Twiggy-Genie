@@ -147,9 +147,19 @@ in a truncated build log at midnight.
 Import the repository at [vercel.com](https://vercel.com) → **Add New** →
 **Project**.
 
-Leave **Framework Preset** as *Other*, and leave Build Command and Output
-Directory alone — `vercel.json` sets them, and a value typed into the dashboard
-silently overrides the file.
+On the import screen, set **Application Preset** to **Other**. Vercel finds two
+applications in this repository — `web/` because it has a `package.json`, and
+`app/` because the Python runtime treats `main.py` inside a folder named `app/`
+as an entrypoint — and defaults the preset to **Services**, which deploys them
+as two separately-routed units. That is a reasonable model, and not this one:
+`vercel.json` describes a single project whose only function is
+`api/index.py`. The two are mutually exclusive, because Vercel "doesn't accept
+`functions`, `installCommand`, `buildCommand`, `devCommand`, `ignoreCommand`,
+`outputDirectory`, or `framework` at the top level when you use `services`".
+
+Leave **Root Directory** at `./`, and leave Build Command and Output Directory
+alone — `vercel.json` sets them, and a value typed into the dashboard silently
+overrides the file.
 
 Four environment variables, scoped to **Production**:
 
@@ -202,6 +212,7 @@ Against a remote database a single check can legitimately take seconds.
 | `Could not parse SQLAlchemy URL` | The `psql '...'` wrapper, or stray quotes, around `DATABASE_URL`. |
 | `password authentication failed` | A connection string copied from a console tab opened *before* a password reset. Reload the page first. |
 | `/mcp` returns 404 | Starlette's mount matches `/mcp/<something>`, never a bare `/mcp`. The middleware in `app/main.py` rewrites it; check it is still registered. |
+| Only the UI deploys, or only the API | **Application Preset** was left on *Services*, so the repo imported as two units. Set it to *Other*. |
 | Build log warns about `memory` | `memory` cannot be set in `vercel.json` under Fluid compute, and Hobby cannot set it at all. Remove it. |
 | First request slow, rest fast | Expected. A cold worker creates the schema and runs one `COUNT` for the seed. |
 | Everything works, MCP client cannot connect | `PUBLIC_BASE_URL` resolved to localhost, so `POST /api/eval/token` advertised the wrong address. `validate_for_production()` reports this in the build log. |
