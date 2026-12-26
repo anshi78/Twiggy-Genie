@@ -110,6 +110,104 @@ the MCP bearer token.
 
 ---
 
+## Deploying
+
+One Vercel project serves the UI, the REST API and the MCP endpoint; a Neon
+Postgres database holds everything that must survive a cold start. Both have
+free tiers that are sufficient. Budget twenty minutes.
+
+### 1. The database
+
+Create a project at [neon.tech](https://neon.tech), then copy the connection
+string — the dashboard offers it as a **Pooled connection**, and that is the one
+to take. The hostname contains `-pooler`.
+
+Why pooled: the engine uses `NullPool` in production, so every request opens
+and closes its own connection. A serverless function can be frozen the instant
+it responds, and a connection held across that freeze points at a socket the
+server has already torn down. Neon's pooler absorbs the churn on its side.
+
+Copy the string itself, not the `psql '...'` snippet the dashboard puts beside
+it. `app/db.py` now unwraps that snippet, matched quotes and a duplicated
+`DATABASE_URL=`, but the bare string is what it wants.
+
+Check it before trusting it to a build log:
+
+```bash
+python scripts/check_db.py "postgresql://...-pooler.../neondb"
+```
+
+That runs the three things the application does on a cold start — connect,
+create schema, seed — and prints the host and database only, never the
+password. A bad string fails here in seconds with a full traceback instead of
+in a truncated build log at midnight.
+
+### 2. The deployment
+
+Import the repository at [vercel.com](https://vercel.com) → **Add New** →
+**Project**.
+
+Leave **Framework Preset** as *Other*, and leave Build Command and Output
+Directory alone — `vercel.json` sets them, and a value typed into the dashboard
+silently overrides the file.
+
+Four environment variables, scoped to **Production**:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | the pooled Neon string |
+| `GROQ_API_KEY` | from [console.groq.com](https://console.groq.com) |
+| `SECRET_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `ENVIRONMENT` | `production` |
+
+`PUBLIC_BASE_URL` is deliberately absent: it is taken from Vercel's own
+`VERCEL_PROJECT_PRODUCTION_URL`. Set it only for a custom domain.
+
+`ENVIRONMENT=production` is what enables `validate_for_production()`, which
+writes any misconfiguration to the build log rather than letting a broken
+deploy look healthy.
+
+Then check **Settings → Functions → Region** against your database's region.
+Hobby defaults to `iad1` (Washington DC), which is a few milliseconds from
+Neon's `us-east-*`. A function on one continent and a database on another pays
+that round trip on every query, several times per agent turn.
+
+### 3. Proving it works
+
+Three suites, in increasing order of what they can tell you:
+
+```bash
+python scripts/rest_smoke.py   https://your-app.vercel.app   # 31 checks
+python scripts/mcp_smoke.py    https://your-app.vercel.app   # 22 checks
+python scripts/stream_smoke.py https://your-app.vercel.app
+```
+
+`rest_smoke` covers auth, filters, ETA, the cart guardrails and the order
+lifecycle. `mcp_smoke` drives the graded MCP endpoint over Streamable HTTP,
+including the confirmation handshake and the injected descriptions.
+
+`stream_smoke` exists because streaming is a property of the platform, not of
+the code. A platform that buffers the response body breaks nothing a test can
+see: the reply is correct, the status is 200, and the only symptom is a blank
+panel followed by the whole answer at once. It records when each server-sent
+event arrives and fails if they all land together at the end.
+
+Against a remote database a single check can legitimately take seconds.
+`SMOKE_TIMEOUT` (default 120) raises the client timeout if you need it.
+
+### When it does not work
+
+| Symptom | Cause |
+| --- | --- |
+| `Could not parse SQLAlchemy URL` | The `psql '...'` wrapper, or stray quotes, around `DATABASE_URL`. |
+| `password authentication failed` | A connection string copied from a console tab opened *before* a password reset. Reload the page first. |
+| `/mcp` returns 404 | Starlette's mount matches `/mcp/<something>`, never a bare `/mcp`. The middleware in `app/main.py` rewrites it; check it is still registered. |
+| Build log warns about `memory` | `memory` cannot be set in `vercel.json` under Fluid compute, and Hobby cannot set it at all. Remove it. |
+| First request slow, rest fast | Expected. A cold worker creates the schema and runs one `COUNT` for the seed. |
+| Everything works, MCP client cannot connect | `PUBLIC_BASE_URL` resolved to localhost, so `POST /api/eval/token` advertised the wrong address. `validate_for_production()` reports this in the build log. |
+
+---
+
 ## Connecting an MCP client
 
 ```
@@ -140,11 +238,13 @@ and three alternatives usually helps.
 Verify a live deployment end to end:
 
 ```bash
-python scripts/mcp_smoke.py --url https://<live-url>/mcp
+python scripts/mcp_smoke.py https://<live-url>
 ```
 
-19 assertions, including: a fabricated confirmation id is refused, a replayed
-one is refused, and editing the cart after approval kills the approval.
+The argument is the site root, not the `/mcp` path — the script finds the
+endpoint itself. 22 assertions, including: a fabricated confirmation id is
+refused, a replayed one is refused, and editing the cart after approval kills
+the approval.
 
 ---
 
